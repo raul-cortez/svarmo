@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.87.0 — 2026-12-28
+
+- feat(inbox): questions from Yandex Tracker come to Svarmo — from «вас зовут» to «починил и ответил»
+- fix(input): Svarmo never types into, restarts or puts to sleep a tab with your unsent text
+- fix(terminal): ⌘+click opens links Claude Code marks up itself (OSC 8)
+- feat(files): service files live in .svarmo/ inside the project, not in its root
+
 ## 0.86.0 — 2026-11-24
 
 - fix(geo): a busy proxy (429 concurrency limit) is alive, not «прокси не отвечает»; silence counts after two checks
