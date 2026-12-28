@@ -817,6 +817,30 @@ function inputDraft(snapshot) {
   return null;
 }
 
+// Стоит ли в поле ввода текст, набранный по-настоящему. Подсказку («Try "…"», следующий запрос)
+// Claude рисует в том же месте, но тусклым, — текстом снимка их не различить, а разница
+// решающая: поверх подсказки печатать можно, поверх черновика человека нельзя.
+// null — поля на экране не видно.
+function typedDraft(buf) {
+  const text = (y) => { const l = buf.getLine(y); return l ? l.translateToString(true) : ''; };
+  for (let y = contentEnd(buf) - 1; y > 0; y--) {
+    if (!INPUT_ROW_RE.test(text(y)) || !INPUT_RULE_RE.test(text(y - 1))) continue;
+    for (let r = y; r < buf.length && !(r > y && INPUT_RULE_RE.test(text(r))); r++) {
+      const line = buf.getLine(r);
+      if (!line) break;
+      let x = 0;
+      if (r === y) { while (x < line.length && !/[❯>]/.test(line.getCell(x).getChars())) x++; x++; }
+      for (; x < line.length; x++) {
+        const c = line.getCell(x);
+        // Инверсия — нарисованный курсор: он стоит и на первой букве подсказки.
+        if (c.getChars().trim() && !c.isDim() && !c.isInverse()) return true;
+      }
+    }
+    return false;
+  }
+  return null;
+}
+
 // Наш ли это текст — чтобы повторным Enter не отправить за человека ЕГО черновик. Сравниваем
 // начало без пробелов (перенос по ширине окна их меняет); длинную вставку Клод сворачивает в
 // «[Pasted text #1 +12 lines]» — это наша, человек за клавиатурой так не пишет.
@@ -841,7 +865,7 @@ function submitState(draft, text) {
 }
 
 module.exports = {
-  inputDraft, draftIsOurs, submitState,
+  inputDraft, typedDraft, draftIsOurs, submitState,
   extractQuestion, lastAgentLine, lastAgentBlock, readMode, modeTitle, modeFlag, MODE_TITLES, MODE_FLAGS,
   inferWaitingKind, asksForInput, waitsForWork, askFingerprint, setAskPhrases, countSubagents,
   parsePrompt, fingerprintOf, scrolledBack, limitHit, limitReset, apiErrorHit, subDeadHit,

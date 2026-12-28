@@ -105,6 +105,7 @@ const pty = require('./pty-loader').loadPty({
 const git = require('./git');
 const updater = require('./updater');
 const tabstyle = require('./renderer/tabstyle');
+const termtalk = require('./renderer/termtalk'); // доклады терминала (мышь, фокус) — не печать человека
 const resume = require('./renderer/resume'); // UMD: exports { supports, stemOf, ... } under Node
 
 /** @type {BrowserWindow | null} */
@@ -705,7 +706,7 @@ process.on('unhandledRejection', (reason) => reportMainError(reason));
 // tell "waiting for a prompt" apart from "idle/done". We deliberately do NOT
 // surface Claude's token counter or activity words — just the four states.
 const { Terminal: HeadlessTerminal } = require('@xterm/headless');
-const { extractQuestion, lastAgentBlock, readMode, modeTitle, modeFlag, countSubagents, contentEnd, snapshotRows, snapshotWrapped, statuslineOf, ctxFromLine, ctxPick, setAskPhrases, askFingerprint, parsePrompt, scrolledBack, limitHit, limitReset, apiErrorHit, subDeadHit, asksForInput, waitsForWork, inputDraft, submitState } = require('./screen');
+const { extractQuestion, lastAgentBlock, readMode, modeTitle, modeFlag, countSubagents, contentEnd, snapshotRows, snapshotWrapped, statuslineOf, ctxFromLine, ctxPick, setAskPhrases, askFingerprint, parsePrompt, scrolledBack, limitHit, limitReset, apiErrorHit, subDeadHit, asksForInput, waitsForWork, inputDraft, typedDraft, submitState } = require('./screen');
 // The status state machine + «ждёт» latch + hook arbitration live in a pure,
 // unit-tested module; osc.js sniffs hook markers out of the raw pty stream.
 const { tickStatus, applyHook, applyTranscript, keyboardEvent, hasPromptBox, trRunStale, RE_RUNNING } = require('./detector');
@@ -3142,6 +3143,46 @@ function inputState(id, text) {
   try { draft = inputDraft(snapshot(d)); } catch (_) { return 'unknown'; }
   return submitState(draft, text);
 }
+// Пишет ли человек в этой вкладке прямо сейчас. Любая печать Svarmo от своего имени (просьба о
+// перезапуске, ночной толчок, строка прорабу) обязана спросить здесь: напечатанное поверх
+// недописанного уходит одним Enter вместе с ним.
+//
+// Черновик видно на экране (screen.typedDraft); нажатия нужны для двух щелей: буква ещё не
+// нарисована — и поле закрыто диалогом, тогда помним, что в нём печатали и не отправили.
+const HUMAN_TYPING_QUIET_MS = 4000;
+function humanDraft(id, now) {
+  const d = det.get(id);
+  if (!d || d.dead || !d.term || d.sleeping || d.waking || d.sleepExiting) return false;
+  if (now - (d.keyAt || 0) < HUMAN_TYPING_QUIET_MS) return true;
+  let typed = null;
+  try { typed = typedDraft(d.term.buffer.active); } catch (_) { typed = null; }
+  return typed == null ? !!d.keysPending : typed;
+}
+
+// Пока Svarmo печатает и ждёт, чтобы нажать Enter, клавиши человека придерживаем: иначе буква,
+// нажатая в этот миг, уехала бы внутри нашего сообщения. Отдаём сразу после Enter — отдельной
+// записью, иначе Claude примет их вместе с Enter за одну вставку. Потолок — чтобы занятая
+// вкладка не выглядела оглохшей.
+const KEYS_HOLD_MAX_MS = 3000;
+const KEYS_AFTER_ENTER_MS = 120;
+function holdKeys(id) {
+  const d = det.get(id);
+  if (!d) return () => {};
+  d.keysHold = (d.keysHold || 0) + 1;
+  let done = false;
+  const release = () => {
+    if (done) return;
+    done = true;
+    clearTimeout(cap);
+    d.keysHold--;
+    if (d.keysHold > 0) return;
+    const held = d.keysHeld || [];
+    d.keysHeld = [];
+    if (sessions.has(id) && det.get(id) === d) for (const data of held) sessionInput(id, data);
+  };
+  const cap = setTimeout(release, KEYS_HOLD_MAX_MS);
+  return release;
+}
 function typeAndSubmit(id, text, body, enter) {
   // Вкладка спит: агента в ней нет, и текст ушёл бы оболочке командой. Откладываем и будим —
   // отдаст его wakeWatch, как только поднятый агент покажет поле ввода.
@@ -3158,10 +3199,15 @@ function typeAndSubmit(id, text, body, enter) {
   // сразу. Непустое поле до печати — не повод: в свежей вкладке там серая заглушка
   // («Try "refactor …"»), после хода — подсказка следующего запроса; наш текст их сменит.
   const intoBox = inputState(id, text) !== 'unknown';
+  const release = holdKeys(id);
   ptyType(id, body);
   const settle = TG_ENTER_DELAY_MS + Math.min(600, Math.floor(ptyWrite.byteLength(body) / 16));
   const started = Date.now();
-  const press = () => { ptyType(id, enter); checkSubmitted(id, text, enter, SUBMIT_RETRIES, 4); };
+  const press = () => {
+    ptyType(id, enter);
+    checkSubmitted(id, text, enter, SUBMIT_RETRIES, 4, Date.now());
+    setTimeout(release, KEYS_AFTER_ENTER_MS);
+  };
   const whenShown = () => {
     if (!sessions.has(id)) return;
     const st = inputState(id, text);
@@ -3180,17 +3226,20 @@ function typeAndSubmit(id, text, body, enter) {
   };
   whenDrained();
 }
-function checkSubmitted(id, text, enter, left, unseen) {
+function checkSubmitted(id, text, enter, left, unseen, since) {
   setTimeout(() => {
+    // Человек уже дописывает своё — Enter отправил бы и его недописанное.
+    const d = det.get(id);
+    if (d && (d.keyAt || 0) > since) return;
     const st = inputState(id, text);
     if (st === 'gone' || st === 'empty' || st === 'other') return;
     if (st === 'unknown') {
-      if (unseen > 1) checkSubmitted(id, text, enter, left, unseen - 1);
+      if (unseen > 1) checkSubmitted(id, text, enter, left, unseen - 1, since);
       return;
     }
     tgLog(`ввод: вкладка ${id} — напечатанное осталось в поле ввода, жму Enter ещё раз`);
     ptyType(id, enter);
-    if (left > 1) checkSubmitted(id, text, enter, left - 1, unseen);
+    if (left > 1) checkSubmitted(id, text, enter, left - 1, unseen, since);
   }, SUBMIT_CHECK_MS);
 }
 
@@ -5327,6 +5376,11 @@ function nightReset(d) {
 function nightType(id, text) {
   const p = sessions.get(id);
   if (!p) return false;
+  // Не откладываем, а бросаем: толчок верен только сейчас. Допишет человек — вкладка поедет и сама.
+  if (humanDraft(id, Date.now())) {
+    tgLog(`авто: вкладке ${id} не печатаю — в поле ввода текст человека`);
+    return false;
+  }
   const [body, enter] = telegram.inputWrites(text);
   if (!body) return false;
   typeAndSubmit(id, text, body, enter);
@@ -5397,7 +5451,7 @@ function nightOnWaiting(id, d) {
     st.nudgedKeys.push(key);
     if (st.nudgedKeys.length > 8) st.nudgedKeys.shift();
     st.stoodKey = '';
-    nightType(id, night.ruleText(TG.nightRule, nightMarker()));
+    typeIntoTab(id, night.ruleText(TG.nightRule, nightMarker()));
     tgLog(`авто: толчок в вкладку ${id} (${st.nudges}/${night.MAX_NUDGES})`);
   }, night.NUDGE_DELAY_MS);
 }
@@ -5429,6 +5483,7 @@ function crewAskProrab(id, d) {
   const dec = night.crewAskDecision({ key, lastKey: d.crewAskKey, lastAt: d.crewAskAt, box: d.waitingBox, now: Date.now() });
   if (dec.act !== 'tell') return;
   const parent = det.get(d.parentId);
+  if (humanDraft(id, Date.now())) return;    // человек отвечает сам
   if (!parent || parent.dead) return;    // прораб мёртв — писать некому; строка на старте сессии про это скажет
   d.crewAskKey = key;
   d.crewAskAt = Date.now();
@@ -7016,6 +7071,12 @@ function typeIntoTab(id, text) {
   // Замороженная по региону вкладка не получает ничего: остановленный агент прочёл бы набранное
   // разом после разморозки, уже не к месту.
   if (geoTabBlocked(det.get(id))) return false;
+  // Человек пишет — строка подождёт в ящике вкладки и уйдёт следом за его сообщением (typeInboxTick).
+  if (humanDraft(id, Date.now())) {
+    const w = det.get(id);
+    (w.typeInbox = w.typeInbox || []).push(String(text));
+    return true;
+  }
   const [body, enter] = telegram.inputWrites(text);
   if (!body) return false;
   typeAndSubmit(id, text, body, enter);
@@ -7024,16 +7085,22 @@ function typeIntoTab(id, text) {
   return true;
 }
 
+function typeInboxTick(id, d, now) {
+  if (!d.typeInbox || !d.typeInbox.length || d.dead || geoTabBlocked(d) || humanDraft(id, now)) return;
+  // Пока ждали, человек мог открыть диалог: Enter в нём выбрал бы вариант.
+  if (d.waitingBox || (d.status === 'waiting' && d.waitingKind === 'permission')) return;
+  const text = d.typeInbox.join('\n\n');
+  d.typeInbox = [];
+  typeIntoTab(id, text);
+}
+
 // Служебные строки прорабу («Открыл», «Закрыл», лимит, потолок…). Прораб — вкладка человека: он
 // в ней печатает, и строка, напечатанная поверх его недописанного, уходила одним Enter вместе с
 // ним — каша из двух сообщений (16.11). Поэтому строки копятся в почтовом ящике прораба и
 // печатаются, только когда в строке ввода нет черновика человека, а на экране нет рамки выбора
 // или запроса разрешения (печать туда выбрала бы вариант). Несколько строк — одним сообщением.
 //
-// Черновик узнаём по клавиатуре, а не по экрану: в снимке экрана серая подсказка Клода («Try …»)
-// неотличима от набранного. typedAtKeyboard — человек печатал и ещё не отправил; экран здесь
-// только подтверждает, что поле не опустело (стёр набранное — значит, черновика нет).
-const PRORAB_TYPING_QUIET_MS = 4000;    // человек только что нажимал клавиши — не влезаем
+// Черновик узнаёт humanDraft.
 function toProrab(pid, text) {
   const key = String(pid == null ? '' : pid);
   const d = det.get(key);
@@ -7042,15 +7109,10 @@ function toProrab(pid, text) {
   prorabInboxTick(key, d, Date.now());
   return true;
 }
-function prorabHasDraft(id, d, now) {
-  if (now - (d.inputAt || 0) < PRORAB_TYPING_QUIET_MS) return true;
-  if (!d.typedAtKeyboard) return false;
-  return inputState(id, '') !== 'empty';
-}
 function prorabInboxTick(id, d, now) {
   if (!d.prorabInbox || !d.prorabInbox.length || d.dead) return;
   if (d.waitingBox || (d.status === 'waiting' && d.waitingKind === 'permission')) return;
-  if (prorabHasDraft(id, d, now)) return;
+  if (humanDraft(id, now)) return;
   const text = d.prorabInbox.join('\n\n');
   d.prorabInbox = [];
   typeIntoTab(id, text);
@@ -7269,6 +7331,9 @@ setInterval(() => {
   }
   for (const id of sessions.keys()) {
     const d = det.get(id);
+    if (d && d.typeInbox && d.typeInbox.length) {
+      try { typeInboxTick(id, d, now); } catch (e) { reportMainError(e); }
+    }
     if (d && d.prorabInbox && d.prorabInbox.length) {
       try { prorabInboxTick(id, d, now); } catch (e) { reportMainError(e); }
     }
@@ -7655,6 +7720,8 @@ function restartTick(id, d, now) {
     // Только ЖИВЫЕ: зависшие висят на экране после того, как отработали, и держали перезапуск
     // часами (см. liveSubagents).
     sub: byPid ? 0 : liveSubagents(id, d),
+    // Недописанное человеком: ни печатать поверх, ни гасить вкладку вместе с ним.
+    draft: byPid ? false : humanDraft(id, now),
     shellBusy: byPid ? d.rsShellBusy : d.shellBusy,
     modeVisible: byPid ? false : !!readMode(snapshot(d)),
     uptimeMs: d.sessionStartAt ? now - d.sessionStartAt : 0,
@@ -8125,6 +8192,7 @@ function restartFire(id, d) {
   d.rsPendingSession = null;
   d.rsPendingPrompt = '';
   d.rsSignalled = false;      // круг закончен, см. restartClearPending
+  d.keysPending = false;      // поле ввода ушло вместе с прежним агентом
   d.rsKillPid = null;
   d.rsShellBusy = undefined;
   d.rsProbeErr = false;
@@ -8450,13 +8518,14 @@ function sleepActiveAt(d) {
 }
 
 // Чем вкладка занята «у нас» — тем, что сон оборвал бы на середине.
-function sleepBusyWith(d) {
+function sleepBusyWith(id, d) {
   if (d.dead) return 'вкладка закрывается';
   if (d.rs && d.rs.phase && d.rs.phase !== 'idle') return 'идёт перезапуск';
   if (d.rsPendingLine) return 'идёт перезапуск';
   if (geoTabBlocked(d)) return 'заморожена по региону';
   if (d.tgAck || d.tgPending || tgHeldFresh(d, Date.now())) return 'ждёт мост телеги';
   if (d.sleepQueue && d.sleepQueue.length) return 'есть отложенные сообщения';
+  if ((d.typeInbox && d.typeInbox.length) || humanDraft(id, Date.now())) return 'в поле ввода недописанный текст';
   if (d.sleeping || d.sleepExiting || d.waking) return 'уже спит';
   if (d.subMove) return 'переезжает на другую подписку';
   return '';
@@ -8521,7 +8590,7 @@ function sleepTick() {
       enabled: SLEEP_ENABLED, idleMin: SLEEP_MIN, now, activeAt: sleepActiveAt(d),
       status: d.status, bg: !!d.bg, box: !!d.waitingBox, auto: autoOn(d),
       agentUp: d.shellBusy === true && !!d.agentPid, canResume: canResumeTab(d),
-      busyWith: sleepBusyWith(d), watched: focused && SLEEP_WATCHED === id,
+      busyWith: sleepBusyWith(id, d), watched: focused && SLEEP_WATCHED === id,
       toolProcs: d.toolProcs || 0,
     });
     if (q.act !== 'check') continue;
@@ -9228,6 +9297,14 @@ ipcMain.handle('history:scan', (_e, cwd) => {
 
 // --- IPC: keystrokes from the xterm in the renderer --------------------------
 ipcMain.on('session:input', (_event, { id, data }) => {
+  const d = det.get(id);
+  if (d && !termtalk.isTerminalTalk(data)) {
+    d.keyAt = Date.now();
+    if (d.keysHold > 0) { (d.keysHeld = d.keysHeld || []).push(data); return; }
+  }
+  sessionInput(id, data);
+});
+function sessionInput(id, data) {
   // Нажатие клавиши уезжает синхронно, как раньше, а вставка из буфера — порциями: ваш
   // многострочный текст в терминале это такой же килобайт в pty, как и строка перезапуска,
   // и вешал он приложение точно так же. См. ptyType.
@@ -9245,6 +9322,13 @@ ipcMain.on('session:input', (_event, { id, data }) => {
   const d = det.get(id);
   if (!d) return;
   d.inputAt = Date.now();
+  // Не отправлено ли набранное. Отправляет только одиночный Enter: перевод строки внутри вставки
+  // — часть текста. Нужно лишь там, где поля не видно (см. humanDraft).
+  if (!termtalk.isTerminalTalk(data)) {
+    d.keyAt = Date.now();
+    if (data === '\r') d.keysPending = false;
+    else if (keyboardEvent(data).typed) d.keysPending = true;
+  }
   // You're at the keyboard for this tab, so it is no longer «driven from the phone»:
   // full-size answers and interactive pickers are useful again. The mode follows where
   // YOU are, not where the last message came from.
@@ -9285,7 +9369,7 @@ ipcMain.on('session:input', (_event, { id, data }) => {
   } else {
     d.graceUntil = now + INPUT_GRACE_MS;
   }
-});
+}
 
 // --- IPC: the xterm was resized; keep the pty grid in sync -------------------
 ipcMain.on('session:resize', (_event, { id, cols, rows }) => {

@@ -209,7 +209,8 @@
         // нужнее всех: чем больше вкладка гоняет фоновых агентов, тем быстрее пухнет её контекст.
         // Круг всё равно не бесконечен — переспрос отложен, а эстафету агент перепишет уже с их
         // ответами, ради чего протухание и заведено.
-        const silent = s.sub > 0 ? (st.silent || 0) : (st.silent || 0) + 1;
+        // Черновик человека — та же история: держали мы, вкладка ни при чём.
+        const silent = s.sub > 0 || hold === 'draft' ? (st.silent || 0) : (st.silent || 0) + 1;
         if (silent >= MAX_SILENT) {
           return {
             state: { ...initial(), phase: 'muted', silent },
@@ -467,6 +468,7 @@
     if (boxOpen(s)) return 'box';
     if (!turnOver(s)) return 'busy';
     if (s.sub > 0) return 'sub';
+    if (s.draft) return 'draft';
     return '';
   }
 
@@ -477,6 +479,7 @@
     box: 'на вкладке открыт запрос — печатать в него нельзя',
     busy: 'вкладка снова работает',
     sub: 'считают фоновые агенты — закрывать вкладку вместе с ними нельзя',
+    draft: 'в поле ввода ваш недописанный текст',
   };
 
   function holdText(hold) {
@@ -549,6 +552,8 @@
     // выполнить. `undefined` — Windows, там про процессы мы не знаем ничего.
     if (!agentPresent(s)) return false;
     if (boxOpen(s)) return false;
+    // Человек пишет: просьба встала бы поверх его текста и ушла одним Enter вместе с ним.
+    if (s.draft) return false;
     if (!s.uptimeMs || s.uptimeMs < MIN_UPTIME_MS) return false;
     if (st.retryAt && now < st.retryAt) return false;
     // Два пути к «пора»:

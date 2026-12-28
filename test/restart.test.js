@@ -53,6 +53,20 @@ function sig(over) {
 const idle = () => R.initial();
 const step = (state, over) => R.step(state, sig(over));
 
+test('человек пишет — не спрашиваем и не гасим, даже за агрессивным порогом', () => {
+  assert.strictEqual(step(idle(), { draft: true }).action, 'nothing');
+  assert.strictEqual(step(idle(), { draft: true, pct: 95, status: 'running' }).action, 'nothing');
+  const granted = { ...R.initial(), phase: 'granted', at: NOW, prompt: 'x', silent: 2 };
+  const held = R.step(granted, sig({ hasLine: true, draft: true }));
+  assert.strictEqual(held.action, 'nothing');
+  assert.strictEqual(held.hold, 'draft');
+  assert.ok(R.holdText('draft'));
+  // Разрешение истекло, пока человек писал, — вкладку за это не глушим.
+  const late = R.step({ ...granted, at: NOW - HOUR }, sig({ hasLine: true, draft: true }));
+  assert.strictEqual(late.action, 'drop');
+  assert.notStrictEqual(late.state.phase, 'muted');
+});
+
 test('порог пройден — спрашиваем', () => {
   const r = step(idle());
   assert.strictEqual(r.action, 'ask');
@@ -443,6 +457,7 @@ test('простой с разрешением на руках называет 
   const granted = { ...idle(), phase: 'granted', at: NOW - 1000, prompt: 'дальше' };
   const cases = [
     [{ sub: 2 }, 'sub'],
+    [{ draft: true }, 'draft'],
     [{ status: 'running' }, 'busy'],
     [{ dialog: true }, 'box'],
     [{ shellBusy: false }, 'gone'],

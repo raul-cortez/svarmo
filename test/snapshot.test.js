@@ -127,6 +127,32 @@ test('an all-blank screen yields an empty snapshot, not a crash', async () => {
   assert.strictEqual(S.contentEnd(term.buffer.active), 0);
 });
 
+// Черновик человека в поле ввода: поверх него Svarmo не печатает. Подсказку Claude рисует в том
+// же месте тусклым (\x1b[2m) — снято с Claude Code 2.1.358.
+async function inputBox(row, after = '') {
+  const term = new Terminal({ cols: 60, rows: 20, allowProposedApi: true });
+  const rule = '─'.repeat(60);
+  await write(term, `⏺ Готово\r\n\r\n${rule}\r\n${row}\r\n${rule}\r\n  auto mode on${after}`);
+  return S.typedDraft(term.buffer.active);
+}
+
+test('typedDraft: набранное — черновик, подсказка и пустое поле — нет', async () => {
+  assert.strictEqual(await inputBox('❯\u00a0hello draft'), true);
+  assert.strictEqual(await inputBox('❯\u00a0'), false);
+  assert.strictEqual(await inputBox('❯\u00a0\x1b[2mTry "how do I log an error?"\x1b[22m'), false);
+  assert.strictEqual(await inputBox('❯\u00a0\x1b[7mT\x1b[27m\x1b[2mry "fix"\x1b[22m'), false, 'курсор на первой букве подсказки');
+});
+
+test('typedDraft: многострочный черновик виден, даже если первая строка пустая', async () => {
+  assert.strictEqual(await inputBox('❯\u00a0\r\n  вторая строка'), true);
+});
+
+test('typedDraft: поля ввода не видно — null, а не «пусто»', async () => {
+  const term = new Terminal({ cols: 60, rows: 20, allowProposedApi: true });
+  await write(term, 'Do you want to proceed?\r\n❯ 1. Yes\r\n  2. No');
+  assert.strictEqual(S.typedDraft(term.buffer.active), null);
+});
+
 (async () => {
   for (const [name, fn] of tests) {
     try { await fn(); passed++; }
