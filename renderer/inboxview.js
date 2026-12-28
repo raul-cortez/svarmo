@@ -1,0 +1,257 @@
+'use strict';
+// inboxview.js — экран «Входящих»: список вопросов и настройки. Состояние приходит из main целиком
+// (inbox-service.js), здесь только разметка и клики. Весь чужой текст идёт через esc().
+(function (root) {
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const base = (p) => String(p || '').split(/[/\\]/).filter(Boolean).pop() || '';
+  const ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.8" y="3.3" width="12.4" height="9.4" rx="1.8"/><path d="M2.3 4.4 8 8.9l5.7-4.5"/></svg>';
+  const WAITING = ['new', 'triaged', 'ask', 'personal', 'ready', 'stalled'];
+  const BUSY = ['triaging', 'queued', 'working', 'sending'];
+  const LEVELS = [
+    ['notify', 'Только сообщить', '«Вас зовут в DE-3102». Дальше вы сами.'],
+    ['triage', 'Разобрать', 'Коротко: чего хотят, какой это проект, нужно ли чинить. Проект не открывается.'],
+    ['prepare', 'Подготовить ответ', 'Откроет вкладку в нужном проекте, найдёт причину и напишет ответ. Отправите вы.'],
+    ['fix', 'Починить', 'То же и сама правка. Ответ отправите вы.'],
+    ['auto', 'Починить и ответить', 'Всё без вас. В списке останется, что сделано и что отправлено.'],
+  ];
+  const DAYS = [[1, 'Пн'], [2, 'Вт'], [3, 'Ср'], [4, 'Чт'], [5, 'Пт'], [6, 'Сб'], [0, 'Вс']];
+
+  function ago(ms, now) {
+    const m = Math.max(0, Math.floor((now - ms) / 60000));
+    if (!ms) return '';
+    if (m < 1) return 'только что';
+    if (m < 60) return `${m} мин`;
+    if (m < 1440) return `${Math.floor(m / 60)} ч`;
+    return `${Math.floor(m / 1440)} дн`;
+  }
+
+  // Кнопки карточки: [действие, подпись, аргумент]. Первая — главная.
+  function buttonsFor(i, projects, writing) {
+    if (writing) return [['send', 'Отправить'], ['cancel', 'Отмена']];
+    const no = ['dismiss', 'Не отвечать'];
+    const mine = ['write', 'Ответить самому'];
+    const open = i.tab ? [['open', 'Открыть вкладку']] : [];
+    const name = (p) => (projects.find((x) => x.path === p) || {}).name || base(p);
+    switch (i.state) {
+      case 'new': return [['triage', 'Разобрать'], mine, no];
+      case 'triaged': return [['prepare', 'Подготовить ответ'], ['fix', 'Починить и ответить'], mine, no];
+      case 'ask': {
+        const list = i.candidates.length ? i.candidates : projects.filter((p) => p.on).map((p) => p.path).slice(0, 8);
+        return [...list.map((p) => ['project', name(p), p]), mine, no];
+      }
+      case 'personal': return [['write', 'Ответить'], ['dismiss', 'Скрыть']];
+      case 'ready': return i.fixed ? [['send', 'Отправить ответ'], ...open, no]
+        : [['send', 'Отправить ответ'], ['fix', 'Починить и ответить'], ...open, no];
+      case 'stalled': return [...open, ['retry', 'Начать заново'], mine, no];
+      case 'working': return open;
+      default: return [];
+    }
+  }
+
+  function statusLine(i) {
+    const p = i.project ? ` <b>${esc(base(i.project))}</b>` : '';
+    if (i.state === 'triaging') return 'разбираюсь, чего хотят';
+    if (i.state === 'queued') return `ждёт свободной вкладки ·${p}`;
+    if (i.state === 'working') return `${i.goal === 'fix' ? 'чинится' : 'готовится ответ'} во вкладке${p}`;
+    if (i.state === 'sending') return 'отправляю ответ';
+    return '';
+  }
+
+  function createInboxView({ el, swarm, onState, pickFolder }) {
+    let st = null;
+    let page = 'list';
+    let find = '';
+    let connectErr = '';
+    const drafts = new Map();    // вопрос → что человек пишет: перерисовка не должна это терять
+    const writing = new Set();
+    const did = (i) => `${i.key}/${i.commentId}/${i.round}`;
+
+    const btn = (act, label, o = {}) => `<button type="button" class="set-check-btn${o.main ? ' is-main' : ''}" data-act="${act}"${o.key ? ` data-key="${esc(o.key)}"` : ''}${o.arg ? ` data-arg="${esc(o.arg)}"` : ''}${o.off ? ' disabled' : ''}>${esc(label)}</button>`;
+
+    function card(i, now) {
+      const wr = writing.has(did(i));
+      const waiting = WAITING.includes(i.state);
+      const done = !waiting && !BUSY.includes(i.state);
+      const edit = waiting && (i.state === 'ready' || wr);
+      const text = drafts.has(did(i)) ? drafts.get(did(i)) : i.reply;
+      const lines = [];
+      if (waiting) lines.push(`<div class="inb-q">${esc(i.author)}: «${esc(i.text)}»</div>`);
+      else if (done) lines.push(`<div class="inb-q">${esc(i.author)}${i.project ? ` · <b>${esc(base(i.project))}</b>` : ''} · ${i.state === 'dismissed' ? 'без ответа' : esc(i.note || (i.fixed ? 'исправлено, ответ отправлен' : 'ответ отправлен'))}</div>`);
+      else lines.push(`<div class="inb-q">${esc(i.author)} · ${statusLine(i)}</div>`);
+      if (waiting) {
+        const said = [i.note || i.summary, i.project ? `Проект <b>${esc(base(i.project))}</b>.` : ''];
+        const t = [said[0] ? esc(said[0]) : '', said[1],
+          i.state === 'personal' ? 'Вопрос лично к вам, проект не нужен.' : '',
+          i.state === 'ask' ? (i.candidates.length ? 'Подходят несколько проектов, выберите нужный.' : 'Не понял, чей это вопрос. Выберите проект.') : '',
+          i.state === 'ready' && i.fixed ? 'Правка сделана.' : ''].filter(Boolean).join(' ');
+        if (t) lines.push(`<div class="inb-r">${t}</div>`);
+      }
+      if (i.error) lines.push(`<div class="inb-e">${esc(i.error)}</div>`);
+      if (edit) lines.push(`<textarea class="set-input inb-a" data-draft="${esc(did(i))}" data-f="d:${esc(did(i))}" rows="3" placeholder="Ваш ответ">${esc(text)}</textarea>`);
+      if (done && i.state === 'sent' && i.reply) lines.push(`<details class="inb-sent" data-f="s:${esc(did(i))}"><summary>Что отправлено</summary><div>${esc(i.reply)}</div></details>`);
+      const bs = buttonsFor(i, st.projects, wr);
+      if (bs.length) lines.push(`<div class="inb-b">${bs.map(([a, l, arg], n) => btn(a, l, { key: i.key, arg, main: n === 0 && waiting && i.state !== 'ask' })).join('')}</div>`);
+      return `<article class="inb-c" data-item="${esc(i.key)}"><div class="inb-t"><a href="#" data-act="link" data-arg="${esc(i.url)}">${esc(i.key)}</a><span>${esc(i.title)}</span><i>${ago(done ? i.doneAt : i.at, now)}</i></div>${lines.join('')}</article>`;
+    }
+
+    function listPage() {
+      const now = Date.now();
+      const by = (list, f) => st.items.filter((i) => list.includes(i.state)).sort((a, b) => (b[f] || 0) - (a[f] || 0));
+      const day = new Date(); day.setHours(0, 0, 0, 0);
+      const secs = [['Ждут вас', by(WAITING, 'at')], ['В работе', by(BUSY, 'at')],
+        ['Сделано сегодня', by(['sent', 'dismissed'], 'doneAt').filter((i) => i.doneAt >= day.getTime())]];
+      const body = secs.filter(([, l]) => l.length).map(([h, l]) => `<div class="inb-sec">${h}</div>${l.map((i) => card(i, now)).join('')}`).join('');
+      return body || '<div class="inb-empty">Вас никто не звал</div>';
+    }
+
+    function connectForm(note) {
+      return `<section class="set-group"><div class="set-group-h">Яндекс Трекер</div>
+        ${note ? '<span class="set-note">Сюда приходят вопросы, в которых вас позвали в комментариях к задачам. Подключите Трекер, чтобы начать.</span>' : ''}
+        <div class="tg-row"><input class="set-input set-code" type="password" data-f="token" data-inp="token" placeholder="OAuth-токен" autocomplete="off" spellcheck="false" />
+          <input class="set-input set-code inb-org" data-f="org" data-inp="org" placeholder="ID организации" autocomplete="off" spellcheck="false" />
+          ${btn('connect', st.connecting ? 'Подключаю…' : 'Подключить', { main: true, off: st.connecting })}</div>
+        ${connectErr ? `<div class="inb-e">${esc(connectErr)}</div>` : ''}
+        <span class="set-note">Как получить: <a href="#" data-act="link" data-arg="https://yandex.ru/support/tracker/ru/api/access-oauth">токен</a> с правами на чтение и запись, <a href="#" data-act="link" data-arg="https://tracker.yandex.ru/admin/orgs">ID организации</a>. Токен лежит обычным файлом, который читает только ваша учётная запись на этом компьютере.</span></section>`;
+    }
+
+    const select = (name, val, opts) => `<select class="set-input set-select" data-set="${name}" data-f="${name}">${opts.map(([v, l]) => `<option value="${v}"${String(v) === String(val) ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
+    const row = (label, control) => `<div class="set-field is-row"><div class="set-head"><span class="set-label">${label}</span></div>${control}</div>`;
+
+    function settingsPage() {
+      const s = st.settings;
+      const manual = s.watch === 'manual';
+      const f = find.trim().toLowerCase();
+      const shown = st.projects.filter((p) => !f || p.name.toLowerCase().includes(f) || p.path.toLowerCase().includes(f));
+      return `<div class="inb-set set-panel">
+        ${st.connected ? '' : connectForm(true)}
+        <section class="set-group"><div class="set-group-h">Что делать с новым вопросом</div><div class="inb-lad">
+          ${LEVELS.map(([v, t, d]) => `<label class="${s.level === v ? 'on' : ''}"><input type="radio" name="inb-level" value="${v}" data-set="level" data-f="level-${v}"${s.level === v ? ' checked' : ''} /><span>${t}<small>${d}</small></span></label>`).join('')}
+        </div></section>
+        <section class="set-group"><div class="set-group-h">Когда проверять</div>
+          ${row('Новые комментарии', select('watch', s.watch, [['auto', 'Svarmo следит сам'], ['manual', 'Только вручную']]))}
+          ${manual ? '' : row('Как часто', select('every', s.every, [[1, 'Каждую минуту'], [5, 'Каждые 5 минут'], [15, 'Каждые 15 минут'], [30, 'Каждые полчаса'], [60, 'Раз в час']]))
+            + row('Часы', `<div class="inb-hrs">с <input type="time" class="set-input" data-set="from" data-f="from" value="${s.from}" /> до <input type="time" class="set-input" data-set="to" data-f="to" value="${s.to}" /></div>`)
+            + row('Дни', `<div class="inb-days">${DAYS.map(([d, l]) => `<button type="button" data-act="day" data-arg="${d}" data-f="day-${d}" aria-pressed="${s.days.includes(d)}" class="${s.days.includes(d) ? 'on' : ''}">${l}</button>`).join('')}</div>`)}
+        </section>
+        <section class="set-group"><div class="set-group-h">Проекты</div>
+          <div class="inb-fold"><span>Папка с проектами</span><code>${esc(s.root || 'не выбрана')}</code>${btn('root', 'Выбрать папку')}</div>
+          ${st.projects.length > 8 || find ? `<input class="set-input" data-f="find" data-inp="find" value="${esc(find)}" placeholder="Найти среди проектов: ${st.projects.length}" />` : ''}
+          ${st.projects.length ? `<div class="inb-prl" data-scroll="prl">${shown.map((p) => `<label><input type="checkbox" data-pick="${esc(p.path)}" data-f="p:${esc(p.path)}"${p.on ? ' checked' : ''} /><b>${esc(p.name)}</b><span>${p.open ? 'открыт в Svarmo' : esc(p.path)}</span></label>`).join('') || '<div class="inb-none">Ничего не нашлось</div>'}</div>` : ''}
+          <div class="inb-fold"><span class="set-note">Отмечено ${st.projects.filter((p) => p.on).length} из ${st.projects.length}. Вкладки открываются только в них.</span>${btn('extra', 'Добавить из другой папки')}</div>
+          ${row('Вкладок одновременно, не больше', select('maxTabs', s.maxTabs, [1, 2, 3, 4, 5, 6].map((n) => [n, n])))}
+        </section>
+        ${st.connected ? `<section class="set-group"><div class="set-group-h">Откуда</div><div class="inb-fold"><span>Яндекс Трекер</span><span class="inb-ok">подключён: ${esc(st.me)}</span>${btn('disconnect', 'Отключить')}</div></section>` : ''}
+        <section class="set-group"><label class="set-check"><input type="checkbox" data-act="show" data-f="show"${st.show ? ' checked' : ''} /><span class="set-check-tx">Показывать входящие</span></label>
+          <span class="set-note">Если убрать, проверка тоже остановится. Вернуть можно в Настройках → Вид.</span></section>
+      </div>`;
+    }
+
+    // Перерисовка целиком, но без потерь: недописанное, курсор, раскрытое и прокрутка — на месте.
+    function render() {
+      if (!st || el.hidden) return;
+      const act = el.contains(document.activeElement) ? document.activeElement : null;
+      const keep = act && act.dataset.f ? { f: act.dataset.f, a: act.selectionStart, b: act.selectionEnd } : null;
+      const typed = {};
+      for (const x of el.querySelectorAll('[data-inp="token"],[data-inp="org"]')) typed[x.dataset.inp] = x.value;
+      const opened = [...el.querySelectorAll('details[open]')].map((x) => x.dataset.f);
+      const sizes = [...el.querySelectorAll('textarea[data-f]')].map((x) => [x.dataset.f, x.style.height]);
+      const oldBody = el.querySelector('.inb-body');
+      const top = oldBody && oldBody.dataset.page === page ? oldBody.scrollTop : 0;
+      const prl = el.querySelector('[data-scroll="prl"]');
+      const prlTop = prl ? prl.scrollTop : 0;
+
+      const setup = page === 'settings' || !st.connected;
+      const when = st.checking ? 'проверяю…' : st.lastAt ? `проверено ${ago(st.lastAt, Date.now())}${Date.now() - st.lastAt >= 60000 ? ' назад' : ''}` : '';
+      el.innerHTML = `<header class="inb-top"><h1>Входящие</h1><span>${st.connected ? `Яндекс Трекер${when ? ' · ' + when : ''}` : ''}</span><span class="sp"></span>
+        ${!st.connected ? '' : setup ? btn('list', 'Назад к списку') : btn('check', 'Проверить сейчас', { off: st.checking }) + btn('settings', 'Настроить')}</header>
+        ${st.error ? `<div class="inb-err">${esc(st.error)}</div>` : ''}
+        <div class="inb-body" data-page="${page}">${setup ? settingsPage() : listPage()}</div>`;
+
+      for (const k of Object.keys(typed)) { const x = el.querySelector(`[data-inp="${k}"]`); if (x) x.value = typed[k]; }
+      const byF = (f) => [...el.querySelectorAll('[data-f]')].find((x) => x.dataset.f === f);
+      for (const f of opened) { const x = byF(f); if (x) x.open = true; }
+      for (const [f, h] of sizes) { const x = byF(f); if (x && h) x.style.height = h; }
+      el.querySelector('.inb-body').scrollTop = top;
+      const prl2 = el.querySelector('[data-scroll="prl"]');
+      if (prl2) prl2.scrollTop = prlTop;
+      const back = keep && byF(keep.f);
+      if (back) {
+        back.focus({ preventScroll: true });
+        if (keep.a != null) { try { back.setSelectionRange(keep.a, keep.b); } catch (_) { /* не текстовое поле */ } }
+      }
+    }
+
+    function update(next) {
+      if (!next) return;
+      // Main шлёт состояние и тогда, когда ничего не поменялось, — лишний раз поля не трогаем.
+      const same = st && JSON.stringify(st) === JSON.stringify(next);
+      st = next;
+      const alive = new Set(st.items.map(did));
+      for (const k of [...drafts.keys()]) if (!alive.has(k)) drafts.delete(k);
+      for (const k of [...writing]) if (!alive.has(k)) writing.delete(k);
+      onState(st);
+      if (!same) render();
+    }
+
+    const setS = (settings) => swarm.inboxSet({ settings });
+    async function onAct(t) {
+      const { act, key, arg } = t.dataset;
+      const i = key && st.items.find((x) => x.key === key);
+      if (act === 'link') swarm.openExternal(arg);
+      else if (act === 'check') swarm.inboxCheck();
+      else if (act === 'settings' || act === 'list') { page = act; find = ''; render(); }
+      else if (act === 'disconnect') { page = 'list'; swarm.inboxDisconnect(); }
+      else if (act === 'connect') {
+        const val = (n) => el.querySelector(`[data-inp="${n}"]`).value;
+        connectErr = '';
+        const r = await swarm.inboxConnect({ token: val('token'), org: val('org') });
+        connectErr = r && !r.ok ? r.error : '';
+        if (!connectErr) page = 'list';
+        render();
+      } else if (act === 'day') {
+        const d = Number(arg), days = st.settings.days;
+        setS({ days: days.includes(d) ? days.filter((x) => x !== d) : [...days, d] });
+      } else if (act === 'root') { const p = await pickFolder(st.settings.root); if (p) setS({ root: p }); }
+      else if (act === 'extra') {
+        const p = await pickFolder(st.settings.root);
+        if (p) setS({ extra: [...st.settings.extra, p], picks: { ...st.settings.picks, [p]: true } });
+      } else if (i && act === 'write') { writing.add(did(i)); render(); const x = el.querySelector(`[data-draft="${CSS.escape(did(i))}"]`); if (x) x.focus(); }
+      else if (i && act === 'cancel') { writing.delete(did(i)); drafts.delete(did(i)); render(); }
+      else if (i && act === 'send') {
+        const text = drafts.has(did(i)) ? drafts.get(did(i)) : i.reply;
+        if (text.trim()) swarm.inboxAct({ key, act, arg: text });
+      } else if (i) swarm.inboxAct({ key, act, arg });
+    }
+    el.addEventListener('click', (e) => {
+      const t = e.target.closest('[data-act]');
+      if (!t || !el.contains(t) || t.disabled || t.dataset.act === 'show') return;
+      e.preventDefault();
+      onAct(t);
+    });
+    el.addEventListener('input', (e) => {
+      const d = e.target.dataset;
+      if (d.draft) drafts.set(d.draft, e.target.value);
+      else if (d.inp === 'find') { find = e.target.value; render(); }
+    });
+    el.addEventListener('change', (e) => {
+      const d = e.target.dataset;
+      if (d.act === 'show') swarm.inboxSet({ show: e.target.checked });
+      else if (d.pick) setS({ picks: { ...st.settings.picks, [d.pick]: e.target.checked } });
+      else if (d.set) setS({ [d.set]: d.set === 'every' || d.set === 'maxTabs' ? Number(e.target.value) : e.target.value });
+    });
+    // Enter в поле токена — то же, что «Подключить».
+    el.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || !['token', 'org'].includes(e.target.dataset.inp)) return;
+      const b = el.querySelector('[data-act="connect"]');
+      if (b && !b.disabled) onAct(b);
+    });
+    // «9 мин назад» стареет само, пока экран открыт.
+    setInterval(render, 60_000);
+
+    return { update, render, state: () => st };
+  }
+
+  const api = { createInboxView, buttonsFor, ago, ICON };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  root.SWARM_INBOXVIEW = api;
+})(typeof self !== 'undefined' ? self : this);

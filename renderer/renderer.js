@@ -432,6 +432,12 @@ let usagePillsEnabled = localStorage.getItem('swarm.usagePillsOn') !== '0';
 let presencePillEnabled = localStorage.getItem('swarm.presencePillOn') !== '0';
 let cmdMenuEnabled = localStorage.getItem('swarm.cmdMenuOn') !== '0';
 let pultOn = false;      // pult mode active right now
+// «Входящие» — такой же отдельный экран, как Пульт. Видимость помним и здесь: список вкладок
+// рисуется раньше, чем main пришлёт состояние.
+let inboxEnabled = localStorage.getItem('swarm.inbox') !== '0'; // Settings → Вид
+let inboxOn = false;
+let inboxWaiting = 0;
+let inboxView = null;
 let pultPick = null;     // id of the agent whose terminal the pult shows
 let pultTimer = null;    // 1s tick, only while pultOn — chips show a live timer
 // The pult can change pultPick two ways: because YOU picked a chip / opened it,
@@ -1004,6 +1010,7 @@ function saveLaunchList() {
   try { window.swarm.setNetworkProxy(proxyList()); } catch (_) {}
   // Keep the single-agent fallback + legacy keys in sync with the first entry.
   launch = launchList[0];
+  syncInboxLine();
   saveLaunch();
   // И главному процессу — ради ХУКА: агент получает числа расхода в начало каждого хода, а имя
   // своей подписки к ним приезжает из этого файла (см. subsWriteCards в main.js).
@@ -2250,6 +2257,15 @@ function showSettingsModal(tab) {
             <button type="button" class="set-q" aria-label="подсказка">?</button>
             <span class="set-hint" hidden>Вкладка ${key('0')} с очередью агентов, которые ждут ответа.</span>
           </div>
+          <div class="set-row">
+            <label class="set-check">
+              <input type="checkbox" id="set-inbox" />
+              <span class="set-check-tx">Показывать входящие</span>
+            </label>
+            <button type="button" class="set-q" aria-label="подсказка">?</button>
+            <span class="set-hint" hidden>Вопросы коллег, которые позвали вас в задаче Яндекс Трекера. Остальное
+              настраивается внутри самих «Входящих». Если выключить, проверка тоже остановится.</span>
+          </div>
         </section>
         <section class="set-group">
           <div class="set-group-h">Нижняя панель</div>
@@ -3313,6 +3329,8 @@ function showSettingsModal(tab) {
   });
   const pultI = overlay.querySelector('#set-pult');
   pultI.checked = pultEnabled;
+  const inboxI = overlay.querySelector('#set-inbox');
+  inboxI.checked = inboxEnabled;
   const barTerminalI = overlay.querySelector('#set-bar-terminal');
   const barNightI = overlay.querySelector('#set-bar-night');
   const barSubsI = overlay.querySelector('#set-bar-subs');
@@ -4143,6 +4161,8 @@ function showSettingsModal(tab) {
     pultEnabled = pultI.checked;
     localStorage.setItem('swarm.pult', pultEnabled ? '1' : '0');
     if (!pultEnabled) setPult(false); // no restart needed
+    if (inboxI.checked !== inboxEnabled) window.swarm.inboxSet({ show: inboxI.checked });
+    setInboxEnabled(inboxI.checked);
     relayoutTabs();                   // adds or drops the Пульт tab
     termPanelEnabled = barTerminalI.checked;
     localStorage.setItem('swarm.termPanelOn', termPanelEnabled ? '1' : '0');
@@ -4223,6 +4243,7 @@ function activate(id, opts) {
   // handoff cue that may still be fading from the pult.
   if (!(opts && opts.pult)) clearHandoff();
   if (!(opts && opts.pult) && pultOn) setPult(false);
+  if (inboxOn) setInbox(false);
   // The diff overlay is a snapshot of the PREVIOUS active folder. Switching to a
   // different session — a tab click, ⌘1–⌘9, or the pult auto-advancing its queue
   // — would leave it showing the wrong folder's files. Drop it; the user reopens
@@ -4729,6 +4750,7 @@ function refitActive() {
 function setPult(on) {
   closeFind();
   const next = on && pultEnabled;
+  if (next && inboxOn) setInbox(false);
   pultOn = next;
   document.body.classList.toggle('pult-on', next);
   if (pultTimer) { clearInterval(pultTimer); pultTimer = null; }
@@ -4753,12 +4775,47 @@ function setPult(on) {
   refitActive();
 }
 
+function setInbox(on) {
+  const next = !!on && inboxEnabled;
+  if (next === inboxOn) return;
+  if (next) { closeFind(); closeDiffOverlay(); if (pultOn) setPult(false); }
+  inboxOn = next;
+  document.body.classList.toggle('inbox-on', next);
+  const el = document.getElementById('inbox-view');
+  el.hidden = !next;
+  const t = tabsEl.querySelector('.inbox-tab');
+  if (t) t.classList.toggle('active', next);
+  for (const [id, s] of sessions) s.tab.classList.toggle('active', !next && !pultOn && id === activeId);
+  if (next) {
+    // Терминал под экраном остаётся в фокусе, и набранное ушло бы агенту вслепую.
+    if (document.activeElement) document.activeElement.blur();
+    inboxView.render();
+  }
+  refitActive();
+}
+
+function renderInboxCount() {
+  const el = tabsEl.querySelector('.inbox-count');
+  if (el) { el.textContent = inboxWaiting; el.hidden = !inboxWaiting; }
+}
+
+function setInboxEnabled(on) {
+  if (inboxEnabled === on) return;
+  inboxEnabled = on;
+  localStorage.setItem('swarm.inbox', on ? '1' : '0');
+  if (!on) setInbox(false);
+  relayoutTabs();
+}
+
 function relayoutTabs() {
   for (const s of sessions.values()) s.sumDot = null; // reset; reassigned for collapsed groups
   tabsEl.innerHTML = '';
   // The stage is never :empty any more (the pult strip lives in it), so the
   // "no sessions" hint keys off this class instead.
   document.body.classList.toggle('no-sessions', sessions.size === 0);
+  const pultRow = document.createElement('div');
+  pultRow.className = 'pult-row' + (pultEnabled ? '' : ' no-pult');
+  if (pultEnabled || inboxEnabled) tabsEl.appendChild(pultRow);
   if (pultEnabled) {
     const pt = document.createElement('div');
     pt.className = 'pult-tab' + (pultOn ? ' active' : '');
@@ -4766,7 +4823,17 @@ function relayoutTabs() {
     pt.innerHTML = '<span class="pult-name">Пульт</span>'
       + '<span class="pult-count" hidden>0</span>';
     pt.addEventListener('click', () => setPult(true));
-    tabsEl.appendChild(pt);
+    pultRow.appendChild(pt);
+  }
+  if (inboxEnabled) {
+    const it = document.createElement('button');
+    it.type = 'button';
+    it.className = 'inbox-tab' + (inboxOn ? ' active' : '');
+    it.title = 'Входящие — вопросы коллег из трекера';
+    it.innerHTML = window.SWARM_INBOXVIEW.ICON + '<span class="inbox-name">Входящие</span><span class="inbox-count" hidden></span>';
+    it.addEventListener('click', () => setInbox(true));
+    pultRow.appendChild(it);
+    renderInboxCount();
   }
   // Every working folder is a group (with a header) — even with a single tab.
   for (const { cwd, list } of orderedUnits()) {
@@ -6805,7 +6872,7 @@ window.addEventListener('keydown', (e) => {
   // Always preventDefault: in pult mode activeId is an agent you're merely
   // reading, so ⌘W must not close it — but it must not reach Electron and close
   // the window either.
-  else if (e.key === 'w') { e.preventDefault(); if (activeId && !pultOn) requestCloseSession(activeId); }
+  else if (e.key === 'w') { e.preventDefault(); if (activeId && !pultOn && !inboxOn) requestCloseSession(activeId); }
   else if (e.key === 'l') { e.preventDefault(); toggleLayout(); }
   else if (e.key === 'b') { e.preventDefault(); toggleRailMini(); }
   else if (e.key === 'j') { e.preventDefault(); toggleTermPanel(); }
@@ -7831,7 +7898,7 @@ window.swarm.onDecodeAudio(async ({ reqId, bytes }) => {
 // «какой командой открыть»: берём агента, которым уже открыта соседняя вкладка этой папки, или
 // умолчание — то же самое наследование, что и у обычной новой вкладки, просто без переспроса.
 window.swarm.onCreateTab((payload = {}) => {
-  const { cwd, parentId, name, model, hireTask, line } = payload;
+  const { cwd, parentId, name, model, hireTask, line, tabKey } = payload;
   // /new из телеги: подписку человек выбрал кнопкой — открываем её строкой, без неё — как раньше.
   if (!hireTask) {
     if (!line) { createSession({ cwd }); return; }
@@ -7848,8 +7915,25 @@ window.swarm.onCreateTab((payload = {}) => {
     : (boss && !boss.blank && boss.cmd) ? { cmd: boss.cmd, flags: boss.flags || '' }
       : (inherited && !inherited.blank && inherited.cmd) ? inherited : { cmd: launch.cmd, flags: launch.flags };
   const cmd = model ? RESTART_API.withModel(base.cmd, model) : base.cmd;
-  createSession({ cwd, parentId, name, hireTask, cmd, flags: base.flags || '' });
+  createSession({ cwd, parentId, name, hireTask, tabKey, cmd, flags: base.flags || '' });
 });
+
+// «Входящие»: состояние держит main, здесь — экран и счётчик на квадратике.
+inboxView = window.SWARM_INBOXVIEW.createInboxView({
+  el: document.getElementById('inbox-view'),
+  swarm: window.swarm,
+  pickFolder: (from) => window.swarm.pickFolder(from || undefined),
+  onState: (st) => {
+    inboxWaiting = st.waiting;
+    if (st.show !== inboxEnabled) setInboxEnabled(st.show);
+    renderInboxCount();
+  },
+});
+window.swarm.onInbox((st) => inboxView.update(st));
+window.swarm.inboxGet().then((st) => inboxView.update(st)).catch(() => {});
+// Разбор идёт командой запуска по умолчанию — main её сам не знает.
+function syncInboxLine() { window.swarm.inboxSet({ line: [launch.cmd, launch.flags].filter(Boolean).join(' ') }); }
+syncInboxLine();
 
 // Тему переименовали в телеге — переносим имя на вкладку. Обратно в телегу оно не поедет:
 // main сравнивает имя с названием темы и на совпадении молчит, так что круга не возникает.

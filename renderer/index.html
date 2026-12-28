@@ -57,6 +57,8 @@
            что показать — план в файле работы (раздел «## План») или вопросы человеку. На ней
            счётчик плана и число вопросов, ждущих ответа. Заполняет renderPlan(). -->
       <button id="plan-btn" type="button" hidden></button>
+      <!-- «Входящие»: вопросы коллег из трекера. Свой экран поверх терминала, рисует inboxview.js. -->
+      <section id="inbox-view" hidden></section>
     </div>
 
     <!-- Правая панель: витрина, только чтение. Лежит поверх правого поля #stage
@@ -216,6 +218,7 @@
   <!-- «Это сказал терминал, а не человек»: мышь и ответы на запросы (window.SWARM_TERMTALK).
        Читает её граница владения в renderer.js, поэтому строго до него. -->
   <script src="./termtalk.js"></script>
+  <script src="./inboxview.js"></script>
   <script src="./renderer.js"></script>
 </body>
 </html>

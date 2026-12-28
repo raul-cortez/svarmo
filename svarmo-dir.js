@@ -13,7 +13,7 @@ const path = require('path');
 
 const DIR = '.svarmo';
 const LEGACY = /^\.swarm-((?:digest|restart|hire)-[\w.-]+\.json|handoff-[\w.-]+\.md|restart\.json)$/;
-const OURS = /^(?:(?:digest|restart|hire)-[\w.-]+\.json|handoff-[\w.-]+\.md)$/;
+const OURS = /^(?:(?:digest|restart|hire|inbox)-[\w.-]+\.json|handoff-[\w.-]+\.md)$/;
 
 // Папка со своим .gitignore: она прячет от git сама себя, и .gitignore проекта трогать не надо.
 function ensure(cwd) {

@@ -1984,7 +1984,7 @@ const telegram = require('./telegram');
 const voice = require('./voice');
 // Markdown агента → разметка телеги. Отдельным модулем и со своими тестами: см. md.js.
 const md = require('./md');
-const { execFile } = require('child_process');
+const { execFile, spawn } = require('child_process');
 const qrcode = require('qrcode-generator');   // one file, no deps: the pairing QR
 
 // How long a pairing code lives. NOT two minutes: the realistic path is «отправил код →
@@ -7342,6 +7342,86 @@ setInterval(() => {
   try { crewFreeTick(now); } catch (e) { reportMainError(e); }
 }, HIRE_TICK_MS);
 
+// --- «Входящие»: вопросы коллег из трекера ------------------------------------------------
+// Порядок действий и память — inbox-service.js, решения — inbox.js. Здесь только руки: запуск
+// разбора, вкладки, окно.
+const { createInbox } = require('./inbox-service');
+let inbox = null;
+const INBOX_TICK_MS = 5_000;
+const INBOX_TRIAGE_MS = 120_000;
+
+// Можно ли сейчас вообще звать Claude этой командой: регион известен и не закрыт, прокси жив.
+function inboxNetOk() {
+  const card = subs.proxyCardFor(NETWORK_PROXIES, inbox.line() || START_COMMAND);
+  const d = { proxy: card ? normalizeProxy(card.proxy) : '' };
+  return geoTabKnown(d) && !geoTabBlocked(d) && !geoTabDown(d);
+}
+
+// Разбор без проекта: один вопрос дешёвой модели. Инструментов у неё нет вовсе (--tools ""), а
+// папка пустая: чужой текст в таком запросе может разве что соврать про смысл вопроса.
+function inboxTriage(prompt) {
+  return new Promise((resolve, reject) => {
+    if (!inboxNetOk()) { reject(new Error('Claude сейчас недоступен: регион или прокси')); return; }
+    const isWin = process.platform === 'win32';
+    const line = inbox.line() || START_COMMAND;
+    const card = subs.proxyCardFor(NETWORK_PROXIES, line);
+    const cmd = `${line} -p --model haiku --tools "" --strict-mcp-config --safe-mode --no-session-persistence`;
+    const cwd = path.join(app.getPath('userData'), 'inbox-triage');
+    fs.mkdirSync(cwd, { recursive: true });
+    const env = proxyEnv(tabEnv(process.env), relayUrl(card ? normalizeProxy(card.proxy) : ''), false);
+    // Интерактивная оболочка — ради алиасов: вторую подписку обычно зовут именно алиасом.
+    const child = isWin
+      ? spawn(cmd, { cwd, env, shell: true, windowsHide: true })
+      : spawn(pickShell(), ['-l', '-i', '-c', cmd], { cwd, env, detached: true });
+    let out = '', err = '';
+    const timer = setTimeout(() => {
+      // Группой: под оболочкой живёт сам claude, и одной ей сигнала мало.
+      try { if (isWin) child.kill(); else process.kill(-child.pid, 'SIGTERM'); } catch (_) { /* уже нет */ }
+    }, INBOX_TRIAGE_MS);
+    child.stdout.on('data', (b) => { out = (out + b).slice(-200_000); });
+    child.stderr.on('data', (b) => { err = (err + b).slice(-2_000); });
+    child.stdin.on('error', () => {});
+    child.on('error', (e) => { clearTimeout(timer); reject(e); });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (code === 0) resolve(out);
+      else reject(new Error(`claude вышел с кодом ${code}: ${(err || out).trim().slice(-300)}`));
+    });
+    child.stdin.end(prompt);
+  });
+}
+
+function inboxTab(tabKey) {
+  for (const [id, d] of det) {
+    if (d.tabKey !== tabKey) continue;
+    return { id, cwd: d.cwd, status: d.status, dead: !!d.dead, bg: !!d.bg, auto: !!d.auto, draft: humanDraft(id, Date.now()) };
+  }
+  return null;
+}
+
+function inboxStart() {
+  inbox = createInbox({
+    file: path.join(app.getPath('userData'), 'inbox.json'),
+    log: tgLog,
+    push: (state) => safeSend('inbox:state', state),
+    openCwds: () => [...new Set([...det.values()].filter((d) => !d.dead && d.cwd).map((d) => d.cwd))],
+    netOk: inboxNetOk,
+    runTriage: inboxTriage,
+    openTab: ({ cwd, name, tabKey, prompt }) => safeSend('app:createTab', { cwd, name, tabKey, hireTask: prompt }),
+    tab: inboxTab,
+    typeTo: typeIntoTab,
+    closeTab: (id) => safeSend('crew:closeTabs', { ids: [id] }),
+    showTab: (id) => safeSend('tab:activate', { id }),
+  });
+  setInterval(() => { try { inbox.tick(); } catch (e) { reportMainError(e); } }, INBOX_TICK_MS);
+}
+ipcMain.handle('inbox:get', () => inbox && inbox.state());
+ipcMain.handle('inbox:connect', (_e, o) => inbox.connect(o || {}));
+ipcMain.on('inbox:disconnect', () => inbox.disconnect());
+ipcMain.on('inbox:check', () => { inbox.check().catch(reportMainError); });
+ipcMain.on('inbox:act', (_e, o) => { inbox.act(o || {}).catch(reportMainError); });
+ipcMain.on('inbox:set', (_e, o) => { if (inbox) inbox.set(o); });
+
 // Сделать вкладку прорабом — дверь человека в бригаду (меню карточки; позже — кнопка в капсуле,
 // см. спеку «Меню и кнопки на карточке»). Роль не снимается, поэтому спрашиваем один раз: мисклик
 // навсегда меняет карточку. Исполнитель прорабом не становится — один уровень (спека «Границы»).
@@ -9944,6 +10024,7 @@ app.whenReady().then(() => {
   // Telegram: pick up a saved token and start polling. Best-effort like the statusline —
   // no bot, or no network, must never hold up the window.
   try { tgLoad(); tgConnect().catch(reportMainError); } catch (e) { reportMainError(e); }
+  try { inboxStart(); } catch (e) { reportMainError(e); }
   buildMenu();
   createWindow();
   geoCheck('запуск').catch(reportMainError);

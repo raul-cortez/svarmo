@@ -216,6 +216,19 @@ contextBridge.exposeInMainWorld('swarm', {
     return () => ipcRenderer.removeListener('session:digest', handler);
   },
 
+  // «Входящие»: вопросы коллег из трекера (inbox-service.js). Токен сюда не возвращается.
+  inboxGet: () => ipcRenderer.invoke('inbox:get'),
+  inboxConnect: (o) => ipcRenderer.invoke('inbox:connect', o),
+  inboxDisconnect: () => ipcRenderer.send('inbox:disconnect'),
+  inboxCheck: () => ipcRenderer.send('inbox:check'),
+  inboxAct: (o) => ipcRenderer.send('inbox:act', o),
+  inboxSet: (o) => ipcRenderer.send('inbox:set', o),
+  onInbox: (cb) => {
+    const handler = (_e, payload) => cb(payload);
+    ipcRenderer.on('inbox:state', handler);
+    return () => ipcRenderer.removeListener('inbox:state', handler);
+  },
+
   // Потолок бригады: сколько исполнителей прораб может нанять разом (hire.js).
   setCrew: (opts) => ipcRenderer.send('settings:crew', opts),
 
