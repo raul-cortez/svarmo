@@ -772,8 +772,21 @@ function hideLinkTip() {
   if (linkTip) linkTip.classList.remove('show');
 }
 
+function activateLink(event, uri) {
+  hideLinkTip();
+  if (event && event[LINK_MOD]) window.swarm.openExternal(uri);
+}
+
 function makeXterm() {
   const term = new Terminal({
+    // Ссылки, которые программа разметила сама (OSC 8), — так их печатает Claude Code. Такой адрес
+    // эмулятор отдаёт СЮДА, мимо WebLinks ниже; без обработчика он спрашивал confirm() и звал
+    // window.open, а новые окна у нас запрещены, — и клик не открывал ничего.
+    linkHandler: {
+      activate: (event, uri) => activateLink(event, uri),
+      hover: (event) => showLinkTip(event),
+      leave: () => hideLinkTip(),
+    },
     cursorBlink: appearance.cursorBlink,
     cursorStyle: appearance.cursorStyle,
     fontFamily: appearance.fontFamily,
@@ -812,11 +825,7 @@ function makeXterm() {
   const WebLinks = window.WebLinksAddon && window.WebLinksAddon.WebLinksAddon;
   if (WebLinks) {
     try {
-      const activate = (event, uri) => {
-        hideLinkTip();
-        if (event && event[LINK_MOD]) window.swarm.openExternal(uri);
-      };
-      term.loadAddon(new WebLinks(activate, {
+      term.loadAddon(new WebLinks(activateLink, {
         hover: (event) => showLinkTip(event),
         leave: () => hideLinkTip(),
       }));
