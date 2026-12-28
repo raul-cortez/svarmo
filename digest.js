@@ -13,7 +13,7 @@
   // видит модулей приложения, поэтому эта строка там продублирована и сверяется тестом.
   function fileName(sessionId) {
     const sid = String(sessionId == null ? '' : sessionId).replace(/[^\w.-]/g, '_');
-    return sid ? '.swarm-digest-' + sid + '.json' : '';
+    return sid ? '.svarmo/digest-' + sid + '.json' : '';
   }
 
   // Сколько текста берём из файла. Дайджест — «пара строк», а не отчёт: без потолка одна вкладка

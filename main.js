@@ -210,6 +210,7 @@ const digest = require('./digest');                  // дайджест вкл�
 const plan = require('./plan');                      // план из файла работы: дерево шагов для правой панели
 const questions = require('./questions');            // вопросы человеку и ответы: вторая секция правой панели
 const dossier = require('./dossier');                // досье вкладки: шаблоны, очередь из лога, наследство
+const svarmoDir = require('./svarmo-dir');           // папка .svarmo/ в проекте: служебные файлы, переезд из корня
 const hire = require('./hire');                      // найм по просьбе прораба: имя файла, разбор заявки, потолок
 const deadtab = require('./deadtab');                // упавший агент в живой оболочке: разбор и гашение мыши
 const submove = require('./submove');                // переезд вкладки на другую подписку
@@ -3269,6 +3270,9 @@ function tgWriteModes() {
   const files = {};
   for (const [tid, d] of det) {
     if (!d || d.dead || !d.claudeSessionId) continue;
+    // Папку заводим до того, как назвали агенту путь в ней: `cat > файл` сам её не создаст.
+    // Функции выключены — папки нет: пустая в чужом проекте ни к чему.
+    if ((DIGEST_ENABLED || RESTART_ENABLED || d.crew) && d.cwd && fs.existsSync(d.cwd)) svarmoDir.ensure(d.cwd);
     const rf = restartAnswerFile(tid, d);
     const df = digestFileFor(d);
     const hf = hireFileFor(d);
@@ -6437,9 +6441,9 @@ function restartKeyOf(id, d) {
 // друг у друга разрешение: сосед прочитал бы чужой ответ, стёр файл и перезапустил себя с чужим
 // промптом, а спросивший так и не увидел бы своего ответа.
 function restartAnswerFile(id, d) {
-  const name = '.swarm-restart-' + restartKeyOf(id, d) + '.json';
+  const name = 'restart-' + restartKeyOf(id, d) + '.json';
   const cwd = d && d.cwd;
-  if (cwd && fs.existsSync(cwd)) return path.join(cwd, name);
+  if (cwd && fs.existsSync(cwd)) return path.join(cwd, svarmoDir.DIR, name);
   return path.join(restartDir(), name);
 }
 
@@ -6454,7 +6458,7 @@ function restartAnswerFile(id, d) {
 // файл, по имени не понять, и перезапустить по нему не ту вкладку значит снести чужую работу без
 // эстафеты. Поэтому общий файл читает только вкладка, которая в своей папке одна; остальным он не
 // достаётся, и об этом мы говорим вслух, а не молчим.
-const RESTART_SHARED_NAME = '.swarm-restart.json';
+const RESTART_SHARED_NAME = '.svarmo/restart.json';
 
 // --- дайджест вкладки ---------------------------------------------------------
 // Пара строк, которую агент сам пишет о том, чем занят СЕЙЧАС, — человек видит их на карточке
@@ -6483,8 +6487,9 @@ function digestFileFor(d) {
 }
 
 function digestTick(id, d) {
-  const file = digestFileFor(d);
-  if (!file) return;
+  const own = digestFileFor(d);
+  if (!own) return;
+  const file = svarmoDir.adopt(own);          // папка или, по старой памяти, корень
   let st;
   try { st = fs.statSync(file); } catch (_) { return; }
   if (st.mtimeMs === d.digestMtime) return;      // не менялся с прошлого такта — читать незачем
@@ -7059,6 +7064,8 @@ function crewLiveChildren(prorabId) {
   return n;
 }
 
+// Папка `.svarmo/` прячет себя от git сама (svarmo-dir.js). Здесь — прежние имена в корне: туда
+// ещё может написать возобновлённый разговор, который помнит старый путь.
 // Служебные файлы Svarmo (дайджест, ответ о перезапуске, эстафета, заявка найма) лежат в папке
 // вкладки — то есть в чужом репозитории. Не спрятанные от git, они висят в `git status` и в
 // панели изменений самого Claude Code: так прораб показывал справа свою заявку `.swarm-hire-…`,
@@ -7089,8 +7096,9 @@ function gitExcludeSwarmFiles(cwd) {
 // принятых через тот же путь, что и «/new» из телеги (main не умеет делать xterm и DOM сам).
 function hireTick(id, d) {
   if (!d.crew) return;                 // нанимают только прорабы
-  const file = hireFileFor(d);
-  if (!file) return;
+  const own = hireFileFor(d);
+  if (!own) return;
+  const file = svarmoDir.adopt(own);
   let st;
   try { st = fs.statSync(file); } catch (_) { return; }
   if (st.mtimeMs === d.hireMtime) return;    // не менялся с прошлого такта — читать незачем
@@ -7385,12 +7393,12 @@ function restartSessionFile(d) {
 // Лежит ли зов на диске — без чтения и без разбора. Нужна только пинку (restartKick), которому
 // важно не «что там написано», а «есть ли повод тратить полный такт».
 //
-// Общее имя `.swarm-restart.json` сюда не входит намеренно: у него свои оговорки (в папке с двумя
+// Общее имя `.svarmo/restart.json` сюда не входит намеренно: у него свои оговорки (в папке с двумя
 // вкладками мы его не трогаем, см. restartReadAnswer), и разбирать их в пробе значит завести им
 // второе место жизни. Такой зов доедет общим тактом, за полминуты.
 function restartAnswerWaiting(id, d) {
   for (const f of [restartAnswerFile(id, d), restartSessionFile(d)]) {
-    if (f && fs.existsSync(f)) return true;
+    if (f && (fs.existsSync(f) || fs.existsSync(svarmoDir.legacyPath(f)))) return true;
   }
   return false;
 }
@@ -7398,17 +7406,17 @@ function restartAnswerWaiting(id, d) {
 // Ответ вкладки: свой именной файл, потом названный по разговору, потом общий. Возвращает и путь:
 // прочитанное мы стираем, и стереть надо ровно тот файл, который прочитали.
 function restartReadAnswer(id, d) {
-  const named = restartAnswerFile(id, d);
+  const named = svarmoDir.adopt(restartAnswerFile(id, d));
   const own = restartReadAt(named);
   if (own) return { file: named, answer: own };
-  const bySession = restartSessionFile(d);
+  const bySession = svarmoDir.adopt(restartSessionFile(d));
   if (bySession) {
     const mine = restartReadAt(bySession);
     if (mine) return { file: bySession, answer: mine };
   }
   const cwd = d && d.cwd;
   if (!cwd) return { file: named, answer: null };
-  const shared = path.join(cwd, RESTART_SHARED_NAME);
+  const shared = svarmoDir.adopt(path.join(cwd, RESTART_SHARED_NAME));
   const any = restartReadAt(shared);
   if (!any) return { file: named, answer: null };
   if (restartTabsInCwd(cwd) > 1) {
@@ -7417,7 +7425,7 @@ function restartReadAnswer(id, d) {
     if (!d.rsSharedWarned) {
       d.rsSharedWarned = true;
       restartNote(id, `в этой папке открыта не одна вкладка — ${RESTART_SHARED_NAME} я не трогаю.`
-        + ` Положи ответ в ${path.basename(named)}`);
+        + ` Положи ответ в ${path.relative(cwd, named)}`);
     }
     return { file: named, answer: null };
   }
@@ -7426,7 +7434,7 @@ function restartReadAnswer(id, d) {
 }
 
 function restartHandoffName(id, d) {
-  return '.swarm-handoff-' + restartKeyOf(id, d) + '.md';
+  return svarmoDir.DIR + '/handoff-' + restartKeyOf(id, d) + '.md';
 }
 
 // Наши файлы из ПАПКИ ВКЛАДКИ. Внутри репозитория им жить незачем: ответ прочитан, эстафета
@@ -7439,7 +7447,7 @@ function restartSweepCwd(id, d) {
   const digestFile = digestFileFor(d);
   for (const f of [restartAnswerFile(id, d), path.join(cwd, restartHandoffName(id, d)),
     ...(bySession ? [bySession] : []), ...(digestFile ? [digestFile] : [])]) {
-    try { fs.unlinkSync(f); } catch (_) { /* нет — и хорошо */ }
+    svarmoDir.drop(f);
   }
 }
 
@@ -7495,7 +7503,7 @@ function restartAsk(id, d, pct) {
   // Все причины НЕ спрашивать проверил автомат (restart.askable): и порог, и покой вкладки, и
   // диалог на экране, и то, что агент в оболочке вообще есть. Здесь остаётся печать.
   const file = restartAnswerFile(id, d);
-  try { fs.unlinkSync(file); } catch (_) { /* прошлого ответа нет — тем лучше */ }
+  svarmoDir.drop(file);
   // Записку прошлого перезапуска здесь НЕ трогаем, хотя соблазн был: она лежит в чужом репозитории
   // и светится в git status. Но её путь мы САМИ вписали в промпт живой сессии («прочитай её первым
   // делом»), и та вправе перечитать записку в любой момент — особенно после собственного сжатия
@@ -7547,6 +7555,7 @@ function restartSaveHandoff(id, d, text) {
   const file = cwd && fs.existsSync(cwd)
     ? path.join(cwd, restartHandoffName(id, d))
     : path.join(restartDir(), restartKeyOf(id, d) + '-' + stamp + '.md');
+  if (cwd && fs.existsSync(cwd)) svarmoDir.ensure(cwd);
   try {
     fs.writeFileSync(file, body, 'utf8');
     return file;
@@ -8859,7 +8868,7 @@ ipcMain.on('settings:restart', (_e, opts = {}) => {
       if (!d || !d.rs || d.rs.phase === 'exiting' || d.rs.phase === 'idle') continue;
       d.rs = restart.initial();
       restartClearPending(d);
-      try { fs.unlinkSync(restartAnswerFile(id, d)); } catch (_) {}
+      svarmoDir.drop(restartAnswerFile(id, d));
       restartLog(`вкладка ${id}: функцию выключили — снимаю висящий вопрос`);
     }
   }
@@ -8935,6 +8944,7 @@ ipcMain.handle('session:create', (_event, opts = {}) => {
     if (opts.hireTask) { d0.hireTask = String(opts.hireTask); d0.hireAt = Date.now(); }
     det.set(id, d0);
     gitExcludeSwarmFiles(cwd);
+    svarmoDir.tidy(cwd, RESTART_KEEP_MS);
     // Файлы досье — до старта агента: инструкция на SessionStart указывает на них сразу.
     if (DOSSIER_ENABLED && d0.tabKey) { try { dossierEnsure(id, d0); } catch (e) { reportMainError(e); } }
     // Родство при рождении — например, протокол найма (прораб просит открыть вкладку) передаёт
@@ -9340,7 +9350,7 @@ ipcMain.on('session:forgetLaunch', (_event, { id } = {}) => {
   restartClearPending(d);
   // И висящий вопрос вместе с ним: он задан ПРОШЛОМУ агенту, отвечать на него некому, а
   // залежавшийся файл с «можно» исполнил бы вчерашнее разрешение над свежим разговором.
-  try { fs.unlinkSync(restartAnswerFile(key, d)); } catch (_) {}
+  svarmoDir.drop(restartAnswerFile(key, d));
   restartLog(`вкладка ${key}: снял заряженный перезапуск — он был про прежнего агента`);
 });
 

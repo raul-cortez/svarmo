@@ -672,7 +672,7 @@ test('свежей сессии Svarmo называет тот файл, кот�
   assert.strictEqual(out.hookSpecificOutput.hookEventName, 'SessionStart');
   // Текст называет ШАБЛОН, а не резолвнутое имя: печатать sid в текст нельзя, иначе рвётся
   // промпт-кэш харнесса — каждая вкладка получала бы байт-в-байт разный SessionStart-блок.
-  assert.match(out.hookSpecificOutput.additionalContext, /\.swarm-restart-\$CLAUDE_CODE_SESSION_ID\.json/);
+  assert.match(out.hookSpecificOutput.additionalContext, /\.svarmo\/restart-\$CLAUDE_CODE_SESSION_ID\.json/);
   assert.ok(!out.hookSpecificOutput.additionalContext.includes(restart.answerName(sid)),
     'резолвнутое имя в текст не попадает');
   assert.match(out.hookSpecificOutput.additionalContext, /перезапустить себя сам/);
@@ -685,7 +685,7 @@ test('свежей сессии Svarmo называет тот файл, кот�
 // со скриптом, куда сходит лишь тот, кто уже решил.
 test('строка про самоперезапуск указывает на справку и сама протокол не пересказывает', () => {
   const guide = '/Users/x/Library/Application Support/swarm/swarm-restart-guide.md';
-  const t = H.selfRestartNote('/repo/.swarm-restart-tab.json', guide);
+  const t = H.selfRestartNote('/repo/.svarmo/restart-tab.json', guide);
   assert.ok(t.includes(guide), 'указатель на справку');
   assert.ok(t.length < 1200, `строка разрослась обратно: ${t.length} знаков`);
   assert.ok(/ЗАКОНЧЕНА/.test(t) && /сгорит работа/.test(t),
@@ -703,17 +703,17 @@ test('на чужом провайдере строка про самопере�
   assert.equal(H.foreignProvider({ ANTHROPIC_BASE_URL: 'https://api.deepseek.com/anthropic' }), true);
   assert.equal(H.foreignProvider({ ANTHROPIC_BASE_URL: 'https://api.anthropic.com' }), false);
   assert.equal(H.foreignProvider({}), false);
-  const t = H.selfRestartNote('/repo/.swarm-restart-tab.json', '', true);
+  const t = H.selfRestartNote('/repo/.svarmo/restart-tab.json', '', true);
   assert.ok(!/"model"/.test(t) && /model НЕ пиши/.test(t));
   assert.ok(/"restart": true/.test(t) && /"handoff"/.test(t), 'ответить всё равно есть чем');
-  assert.ok(/"model": "sonnet"/.test(H.selfRestartNote('/repo/.swarm-restart-tab.json', '', false)));
+  assert.ok(/"model": "sonnet"/.test(H.selfRestartNote('/repo/.svarmo/restart-tab.json', '', false)));
 });
 
 // Приложение старее скрипта (или копия не удалась) — справки рядом нет. Указывать на файл,
 // которого не прочесть, хуже, чем не указывать: агент потратит ход на Read и получит ошибку.
 // Молчать про эстафету при этом нельзя — свежая сессия начнёт с пустого места.
 test('без справки строка не ссылается в пустоту, но про эстафету говорит сама', () => {
-  const t = H.selfRestartNote('/repo/.swarm-restart-tab.json', '');
+  const t = H.selfRestartNote('/repo/.svarmo/restart-tab.json', '');
   assert.ok(!/прочитай/.test(t), 'нет файла — нет и указателя на него');
   assert.ok(/эстафету/.test(t), 'зато сказано, что записку всё равно надо оставить');
 });
@@ -723,7 +723,7 @@ test('без справки строка не ссылается в пустот
 // main.js теперь присылает АБСОЛЮТНЫЙ путь этой вкладки (swarm-tgmode.json.files[sid]) — хук
 // обязан напечатать именно его, а не просить агента гадать по $CLAUDE_CODE_SESSION_ID.
 test('абсолютный путь от приложения печатается буквально, шаблон уходит', () => {
-  const abs = '/Users/x/WebstormProjects/fastio/.swarm-restart-b8ec9797-ec6b-40fc-84fc-52a0a0126ff0.json';
+  const abs = '/Users/x/WebstormProjects/fastio/.svarmo/restart-b8ec9797-ec6b-40fc-84fc-52a0a0126ff0.json';
   const sid = 'd688f6be-fde4-4211-a66f-9539f71e0d02';
   const out = H.outputFor({ hook_event_name: 'SessionStart', session_id: sid, cwd: '/tmp' },
     null, [], 'desk', { restart: { on: true }, files: { [sid]: { restart: abs, digest: '' } } });
@@ -736,7 +736,7 @@ test('абсолютный путь от приложения печатаетс
 // (считается от tabKey/cwd, а не от id) — значит два РАЗНЫХ sid с ОДНИМ и тем же путём в files
 // обязаны дать байт-в-байт одинаковый текст: печатать его не рвёт промпт-кэш внутри вкладки.
 test('один и тот же абсолютный путь даёт одинаковый текст для разных id той же вкладки', () => {
-  const abs = '/repo/.swarm-restart-tabkey.json';
+  const abs = '/repo/.svarmo/restart-tabkey.json';
   const mk = (sid) => H.outputFor({ hook_event_name: 'SessionStart', session_id: sid, cwd: '/tmp' },
     null, [], 'desk', { restart: { on: true }, files: { [sid]: { restart: abs, digest: '' } } })
     .hookSpecificOutput.additionalContext;
@@ -765,7 +765,7 @@ test('end to end: включённый перезапуск на диске до
     encoding: 'utf8',
   });
   const out = JSON.parse(run('sid-9'));
-  assert.match(out.hookSpecificOutput.additionalContext, /\.swarm-restart-\$CLAUDE_CODE_SESSION_ID\.json/);
+  assert.match(out.hookSpecificOutput.additionalContext, /\.svarmo\/restart-\$CLAUDE_CODE_SESSION_ID\.json/);
   assert.ok(!out.hookSpecificOutput.additionalContext.includes('sid-9'),
     'резолвнутый sid в текст не попадает');
   // Промпт-кэш Anthropic бьёт по точному совпадению префикса: у каждой вкладки свой session_id,
@@ -792,7 +792,7 @@ test('свежей сессии Svarmo называет тот файл дайд
   assert.strictEqual(out.hookSpecificOutput.hookEventName, 'SessionStart');
   // Шаблон, не резолвнутое имя — та же причина, что у selfRestartNote: печатать sid в текст
   // нельзя, иначе рвётся промпт-кэш харнесса.
-  assert.match(out.hookSpecificOutput.additionalContext, /\.swarm-digest-\$CLAUDE_CODE_SESSION_ID\.json/);
+  assert.match(out.hookSpecificOutput.additionalContext, /\.svarmo\/digest-\$CLAUDE_CODE_SESSION_ID\.json/);
   assert.ok(!out.hookSpecificOutput.additionalContext.includes(digest.fileName(sid)),
     'резолвнутое имя в текст не попадает');
   assert.match(out.hookSpecificOutput.additionalContext, /дайджест вкладки/);
@@ -825,13 +825,14 @@ test('дайджест не написан — на каждом ходе кор
   assert.match(first.hookSpecificOutput.additionalContext, /ещё не написан/);
   // Шаблон, не резолвнутое имя (та же кэш-причина) — напоминание печатается на каждом ходе,
   // а не только на старте, так что цена ошибки тут даже выше.
-  assert.match(first.hookSpecificOutput.additionalContext, /\.swarm-digest-\$CLAUDE_CODE_SESSION_ID\.json/);
+  assert.match(first.hookSpecificOutput.additionalContext, /\.svarmo\/digest-\$CLAUDE_CODE_SESSION_ID\.json/);
   assert.ok(!first.hookSpecificOutput.additionalContext.includes(H.digestFileFor(sid)),
     'резолвнутое имя в текст не попадает');
   // Ход второй, файла всё ещё нет — напоминание повторяется, а не «один раз за сессию».
   const second = H.outputFor({ hook_event_name: 'UserPromptSubmit', session_id: sid, cwd: dir }, null, [], 'desk', ex);
   assert.match(second.hookSpecificOutput.additionalContext, /ещё не написан/);
   // Агент наконец завёл файл — напоминание гаснет само, без флагов и памяти между ходами.
+  fs.mkdirSync(path.join(dir, '.svarmo'));
   fs.writeFileSync(path.join(dir, H.digestFileFor(sid)), JSON.stringify({ digest: 'делаю штуку' }));
   const third = H.outputFor({ hook_event_name: 'UserPromptSubmit', session_id: sid, cwd: dir }, null, [], 'desk', ex);
   assert.ok(!third || !third.hookSpecificOutput, 'файл появился — сказать больше нечего');
@@ -853,12 +854,25 @@ test('дайджест написан по абсолютному пути из 
   assert.match(before.hookSpecificOutput.additionalContext, /ещё не написан/);
   assert.ok(before.hookSpecificOutput.additionalContext.includes(absPath),
     'напоминание называет абсолютный путь, а не шаблон');
+  fs.mkdirSync(path.dirname(absPath), { recursive: true });
   fs.writeFileSync(absPath, JSON.stringify({ digest: 'делаю штуку' }));
   const after = H.outputFor({ hook_event_name: 'UserPromptSubmit', session_id: sid, cwd: worktree }, null, [], 'desk', ex);
   assert.ok(!after || !after.hookSpecificOutput,
     'файл на месте по абсолютному пути — напоминание гаснет, хотя payload.cwd другой');
   fs.rmSync(mainTree, { recursive: true, force: true });
   fs.rmSync(worktree, { recursive: true, force: true });
+});
+
+test('дайджест лежит по-старому, в корне — напоминания нет', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-digest-legacy-'));
+  const sid = 's-nudge-legacy';
+  fs.writeFileSync(path.join(dir, '.swarm-digest-' + sid + '.json'), '{}');
+  for (const files of [{}, { [sid]: { digest: path.join(dir, H.digestFileFor(sid)) } }]) {
+    const out = H.outputFor({ hook_event_name: 'UserPromptSubmit', session_id: sid, cwd: dir }, null, [], 'desk',
+      { digest: { on: true }, files });
+    assert.ok(!out || !out.hookSpecificOutput);
+  }
+  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 test('напоминание про дайджест молчит: выключённый дайджест, подагент, нет cwd', () => {
@@ -893,7 +907,7 @@ test('digest.readTitle: одна строка, до TITLE_MAX, пусто на �
 });
 
 test('digestNote просит у агента и имя вкладки (title)', () => {
-  assert.ok(/"title"/.test(H.digestNote({}, '/abs/.swarm-digest-x.json')));
+  assert.ok(/"title"/.test(H.digestNote({}, '/abs/.svarmo/digest-x.json')));
 });
 
 test('digest.defaultNote: заготовка есть и это непустой текст', () => {
@@ -1054,8 +1068,8 @@ test('свежей сессии Svarmo называет тот файл заяв
 
 test('прорабу — протокол найма: файл, формат JSON, потолок и что задачу печатает Svarmo', () => {
   const view = { role: 'prorab', crew: {}, free: 5 };
-  const t = H.crewNote(view, '/x/swarm-tabs.json', '/p/.swarm-hire-c0ffee.json', 6);
-  assert.match(t, /\/p\/\.swarm-hire-c0ffee\.json/);
+  const t = H.crewNote(view, '/x/swarm-tabs.json', '/p/.svarmo/hire-c0ffee.json', 6);
+  assert.match(t, /\/p\/\.svarmo\/hire-c0ffee\.json/);
   assert.match(t, /\{"hire": \[\{"name"/);
   assert.match(t, /Потолок бригады: 6/);
   assert.match(t, /Задачу печатаю я сам/);
@@ -1068,7 +1082,7 @@ test('нет абсолютного пути заявки — печатаетс
 });
 
 test('прорабу — как ответить исполнителю: тем же файлом, полем answer', () => {
-  const t = H.crewNote({ role: 'prorab', crew: {}, free: 0 }, '/x/swarm-tabs.json', '/p/.swarm-hire-c0ffee.json', 6);
+  const t = H.crewNote({ role: 'prorab', crew: {}, free: 0 }, '/x/swarm-tabs.json', '/p/.svarmo/hire-c0ffee.json', 6);
   assert.match(t, /"answer": \[\{"name"/);
 });
 
@@ -1086,7 +1100,7 @@ test('end to end: прораб получает абсолютный путь з
   const P = require('../peers');
   const rows = P.rows([['boss', { claudeSessionId: 'boss-sid', name: 'Прораб', cwd: dir, crew: true }]]);
   fs.writeFileSync(path.join(dir, 'swarm-tabs.json'), JSON.stringify(rows));
-  const hireFile = path.join(dir, '.swarm-hire-boss-sid.json');
+  const hireFile = path.join(dir, '.svarmo/hire-boss-sid.json');
   fs.writeFileSync(path.join(dir, 'swarm-tgmode.json'), JSON.stringify({
     sessions: [], presence: 'desk', crew: { max: 4 },
     files: { 'boss-sid': { hire: hireFile } },

@@ -857,8 +857,8 @@ test('короткий промпт печатаем, длинный уноси�
 
 test('указатель на записку приклеивается к промпту одной точкой', () => {
   assert.strictEqual(
-    R.handoffPrompt('продолжи таск 215', '/p/.swarm-handoff-tab-2.md'),
-    'продолжи таск 215. Эстафета лежит в /p/.swarm-handoff-tab-2.md — прочитай её первым делом.');
+    R.handoffPrompt('продолжи таск 215', '/p/.svarmo/handoff-tab-2.md'),
+    'продолжи таск 215. Эстафета лежит в /p/.svarmo/handoff-tab-2.md — прочитай её первым делом.');
   // Агент кончает промпт точкой — второй быть не должно.
   assert.ok(R.handoffPrompt('продолжай.', '/p/h.md').startsWith('продолжай. Эстафета'));
   assert.ok(R.handoffPrompt('продолжай!  ', '/p/h.md').startsWith('продолжай. Эстафета'));

@@ -9,7 +9,7 @@ function test(name, fn) { tests.push([name, fn]); }
 
 // --- fileName -----------------------------------------------------------------------
 test('имя файла — по id разговора, как у digest/restart', () => {
-  assert.strictEqual(HIRE.fileName('c0ffee'), '.swarm-hire-c0ffee.json');
+  assert.strictEqual(HIRE.fileName('c0ffee'), '.svarmo/hire-c0ffee.json');
 });
 
 test('нет id — нет имени: писать было бы некуда', () => {
@@ -18,7 +18,7 @@ test('нет id — нет имени: писать было бы некуда',
 });
 
 test('id санитайзится так же, как у digest.fileName', () => {
-  assert.strictEqual(HIRE.fileName('a/b c'), '.swarm-hire-a_b_c.json');
+  assert.strictEqual(HIRE.fileName('a/b c'), '.svarmo/hire-a_b_c.json');
 });
 
 // --- clampCeiling ---------------------------------------------------------------------
@@ -159,8 +159,8 @@ test('строка новому прорабу говорит, как закры
 
 // --- prorabIntro ----------------------------------------------------------------------
 test('строка новому прорабу: путь заявки, формат, потолок, и «ничего не нанимай сам»', () => {
-  const t = HIRE.prorabIntro('/p/.swarm-hire-c0ffee.json', 4);
-  assert.match(t, /\/p\/\.swarm-hire-c0ffee\.json/);
+  const t = HIRE.prorabIntro('/p/.svarmo/hire-c0ffee.json', 4);
+  assert.match(t, /\/p\/\.svarmo\/hire-c0ffee\.json/);
   assert.match(t, /\{"hire": \[\{"name"/);
   assert.match(t, /Потолок бригады: 4/);
   assert.match(t, /разрешения.*человеку/);

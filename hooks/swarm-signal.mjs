@@ -342,7 +342,7 @@ const selfRestartNote = (absPath, guide, foreign = foreignProvider(), dossier = 
       + ' папке (worktree, поддиректория задачи): именно этот файл я читаю для этой вкладки.'
     : 'подставь значение $CLAUDE_CODE_SESSION_ID (переменная окружения твоей же сессии,'
       + ' `Write` сам `$VAR` не разворачивает) и положи в рабочую папку файл'
-      + ' .swarm-restart-$CLAUDE_CODE_SESSION_ID.json.';
+      + ' .svarmo/restart-$CLAUDE_CODE_SESSION_ID.json.';
   return [
     '[svarmo] Ты можешь перезапустить себя сам, не дожидаясь, пока я спрошу: я вижу только %',
     'контекста, а объём работы впереди знаешь только ты. Большой кусок при подъеденном окне начни',
@@ -377,13 +377,13 @@ const selfRestartNote = (absPath, guide, foreign = foreignProvider(), dossier = 
 
 // Имя файла-ответа для ЭТОЙ вкладки — по id разговора, единственному, что хук про неё знает.
 // Дубликат restart.answerName из приложения (модулей приложения здесь нет), сверяется тестом.
-// Общее имя `.swarm-restart.json` тут не годится: в папке с двумя вкладками Svarmo его не читает,
+// Общее имя `.svarmo/restart.json` тут не годится: в папке с двумя вкладками Svarmo его не читает,
 // и зов ушёл бы в тишину — предупреждение об этом он пишет на вкладку, а не в разговор. Оно
 // остаётся лишь на случай события без id разговора: назвать нечего, а промолчать про дверь хуже.
-const SHARED_ANSWER = '.swarm-restart.json';
+const SHARED_ANSWER = '.svarmo/restart.json';
 const restartFileFor = (sid) => {
   const id = String(sid == null ? '' : sid).replace(/[^\w.-]/g, '_');
-  return id ? '.swarm-restart-' + id + '.json' : SHARED_ANSWER;
+  return id ? '.svarmo/restart-' + id + '.json' : SHARED_ANSWER;
 };
 
 // --- дайджест вкладки ---------------------------------------------------------
@@ -395,7 +395,7 @@ const restartFileFor = (sid) => {
 // тестом.
 const digestFileFor = (sid) => {
   const id = String(sid == null ? '' : sid).replace(/[^\w.-]/g, '_');
-  return id ? '.swarm-digest-' + id + '.json' : '';
+  return id ? '.svarmo/digest-' + id + '.json' : '';
 };
 
 // Пока файла нет вообще — короткое напоминание на КАЖДОМ ходе, а не раз за сессию: полная
@@ -410,7 +410,7 @@ const digestFileFor = (sid) => {
 // комментарий там про то, почему он безопасен для кэша и почему решает вопрос «какая папка моя».
 const digestMissingNudge = (absPath) => absPath
   ? `[svarmo] Дайджест вкладки (${absPath}) ещё не написан — заведи его прямо сейчас, не дожидайся паузы.`
-  : '[svarmo] Дайджест вкладки (.swarm-digest-$CLAUDE_CODE_SESSION_ID.json) ещё не написан — заведи его прямо сейчас, не дожидайся паузы.';
+  : '[svarmo] Дайджест вкладки (.svarmo/digest-$CLAUDE_CODE_SESSION_ID.json) ещё не написан — заведи его прямо сейчас, не дожидайся паузы.';
 
 // Файл лежит в рабочей папке (см. digestFileFor выше и main.js digestFileFor) — `/`, а не
 // path.join, по той же причине, что и normalizeAbs: path недоступен в этом рантайме.
@@ -420,10 +420,12 @@ const digestMissingNudge = (absPath) => absPath
 // по абсолютному пути, который Svarmo и правда читает, просто не там, где смотрел этот запасной
 // путь.
 const digestWritten = (payload, file, absPath) => {
-  if (absPath) { try { return existsSync(absPath); } catch (_) { return true; } }
+  // Переходный период: файл мог лечь и по-старому, в корень (.swarm-digest-…), — он тоже написан.
+  const there = (p) => existsSync(p) || existsSync(p.replace(/\.svarmo([\\/])digest-/, '.swarm-digest-'));
+  if (absPath) { try { return there(absPath); } catch (_) { return true; } }
   const cwd = payload && payload.cwd;
   if (!cwd || !file) return true; // сказать нечего — не мешаем
-  try { return existsSync(`${cwd}/${file}`); } catch (_) { return true; }
+  try { return there(`${cwd}/${file}`); } catch (_) { return true; }
 };
 
 // Потолок длины дайджеста, его нижний край и умолчание — своя копия
@@ -495,7 +497,7 @@ function peersViewFor(rows, sid, tabId) {
 // (хук не видит модулей приложения). Дубликат hire.fileName, сверяется тестом.
 const hireFileFor = (sid) => {
   const id = String(sid == null ? '' : sid).replace(/[^\w.-]/g, '_');
-  return id ? '.swarm-hire-' + id + '.json' : '';
+  return id ? '.svarmo/hire-' + id + '.json' : '';
 };
 
 // Бригада сейчас — прорабу в начало КАЖДОГО хода, а не на старте сессии. На старте (crewNote)
@@ -546,7 +548,7 @@ const crewNote = (view, absPath, hireFile, max, rule) => {
       + ' папке (worktree, поддиректория задачи): именно этот файл я читаю для этой вкладки.'
     : 'подставь значение $CLAUDE_CODE_SESSION_ID (переменная окружения твоей же сессии,'
       + ' `Write` сам `$VAR` не разворачивает) и положи в рабочую папку файл'
-      + ' .swarm-hire-$CLAUDE_CODE_SESSION_ID.json.';
+      + ' .svarmo/hire-$CLAUDE_CODE_SESSION_ID.json.';
   const own = String(rule || '').trim();
   return [
     `[svarmo] Ты прораб: твоя бригада — ${list}.`,
@@ -616,7 +618,7 @@ const digestNote = (cfg, absPath) => {
   const where = absPath
     ? `${absPath} — АБСОЛЮТНЫЙ путь, пиши туда всегда, даже если сам сейчас в другой папке`
       + ' (worktree, поддиректория задачи).'
-    : 'файл .swarm-digest-$CLAUDE_CODE_SESSION_ID.json (переменная окружения твоей же сессии —'
+    : 'файл .svarmo/digest-$CLAUDE_CODE_SESSION_ID.json (переменная окружения твоей же сессии —'
       + ' сначала подставь её значение, `Write` сам `$VAR` не разворачивает).';
   return [
     '[svarmo] Веди короткий дайджест вкладки — пару строк о том, чем занят СЕЙЧАС.',

@@ -20,7 +20,7 @@
   // своего разговора. Дубликат этой строки живёт в хуке и сверяется тестом.
   function fileName(sessionId) {
     const sid = String(sessionId == null ? '' : sessionId).replace(/[^\w.-]/g, '_');
-    return sid ? '.swarm-hire-' + sid + '.json' : '';
+    return sid ? '.svarmo/hire-' + sid + '.json' : '';
   }
 
   // Потолок бригады — сколько исполнителей прораб может держать разом. Не про то, сколько точек
