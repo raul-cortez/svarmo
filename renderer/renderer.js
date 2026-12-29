@@ -3811,7 +3811,7 @@ function showSettingsModal(tab) {
   // включая вкладку Пульта с каунтером и угловую капсулу с кнопками. Ширина/высота ведут
   // себя как реальные (см. renderTabPreview: класс раскладки берётся из боя).
   tabPreviewEl.innerHTML =
-    `<div class="pult-row"><div class="pult-tab">${ICONS.pult}<span class="pult-count">2</span></div></div>
+    `<div class="pult-row"><div class="pult-tab">${ICONS.pult}<span class="pult-name">Пульт</span><span class="pult-count">2</span></div></div>
      <div class="tab active status-running">
        <span class="grip">${ICONS.grip}</span>
        <span class="dot"></span>
@@ -4813,7 +4813,7 @@ function relayoutTabs() {
   // "no sessions" hint keys off this class instead.
   document.body.classList.toggle('no-sessions', sessions.size === 0);
   const pultRow = document.createElement('div');
-  pultRow.className = 'pult-row';
+  pultRow.className = 'pult-row' + (pultEnabled ? '' : ' no-pult');
   if (pultEnabled || inboxEnabled) tabsEl.appendChild(pultRow);
   if (pultEnabled) {
     const pt = document.createElement('button');
@@ -4821,7 +4821,7 @@ function relayoutTabs() {
     pt.className = 'pult-tab' + (pultOn ? ' active' : '');
     pt.title = `Пульт — кто ждёт ответа (${key('0')})`;
     pt.setAttribute('aria-label', 'Пульт');
-    pt.innerHTML = ICONS.pult + '<span class="pult-count" hidden>0</span>';
+    pt.innerHTML = ICONS.pult + '<span class="pult-name">Пульт</span><span class="pult-count" hidden>0</span>';
     pt.addEventListener('click', () => setPult(true));
     pultRow.appendChild(pt);
   }
@@ -4830,7 +4830,7 @@ function relayoutTabs() {
     it.type = 'button';
     it.className = 'inbox-tab' + (inboxOn ? ' active' : '');
     it.title = 'Входящие — вопросы коллег из трекера';
-    it.innerHTML = window.SWARM_INBOXVIEW.ICON + '<span class="inbox-count" hidden></span>';
+    it.innerHTML = window.SWARM_INBOXVIEW.ICON + '<span class="inbox-name">Входящие</span><span class="inbox-count" hidden></span>';
     it.setAttribute('aria-label', 'Входящие');
     it.addEventListener('click', () => setInbox(true));
     pultRow.appendChild(it);

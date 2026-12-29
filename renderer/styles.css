@@ -4290,7 +4290,8 @@ body.has-plan #digest-strip { padding-right: calc(var(--panel-btn-w, 120px) + 24
 #plan-panel .pp-f:hover { color: var(--text); }
 
 /* --- Пульт и «Входящие»: квадратные кнопки-иконки в начале ленты --------------------------- */
-/* Обе — квадрат высотой с карточку вкладки, со счётчиком в углу; имя — в подсказке. Сверху ряд
+/* Обе — квадрат высотой с карточку вкладки, со счётчиком в углу; имя — в подсказке. Только в
+   развёрнутом списке слева Пульт — строка с именем: ширина там есть. Сверху ряд
    опущен на шапку папки (те же 31px, что у «+ новая сессия») и стоит вровень с вкладками. */
 .pult-row {
   /* Высота карточки: отступы, строка имени, зазор, строка статуса, рамка. */
@@ -4315,6 +4316,23 @@ body.has-plan #digest-strip { padding-right: calc(var(--panel-btn-w, 120px) + 24
 .pult-tab .pult-count[hidden], .inbox-tab .inbox-count[hidden] { display: none; }
 .layout-top #tabs > .pult-row { margin-top: 31px; align-self: flex-start; }
 .layout-rail.rail-mini #tabs > .pult-row { --sq: 42px; flex-direction: column; }
+.pult-tab .pult-name, .inbox-tab .inbox-name { display: none; }
+/* Развёрнутый список слева (и его превью в настройках): строка «Пульт» и конверт рядом.
+   Пульта нет — его место строкой занимают «Входящие». */
+:is(body.layout-rail:not(.rail-mini) #tabs, .tab-preview.layout-rail) > .pult-row {
+  align-items: stretch;
+  .pult-tab, .inbox-tab { height: auto; }
+  .inbox-tab { width: 34px; }
+  .pult-tab, &.no-pult .inbox-tab {
+    flex: 1; min-width: 0; width: auto; justify-content: flex-start; gap: 8px;
+    padding: var(--tab-pad-y) var(--tab-pad-x);
+    font: 500 var(--tab-label-size) var(--ui);
+  }
+  .pult-tab svg { display: none; }
+  .pult-name, &.no-pult .inbox-name { display: inline; }
+  .pult-count, &.no-pult .inbox-count { position: static; margin-left: auto; }
+  .pult-count { height: auto; line-height: normal; font-size: var(--tab-sub-size); }
+}
 
 #inbox-view {
   position: absolute; inset: 0; z-index: 8; display: flex; flex-direction: column;
