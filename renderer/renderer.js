@@ -309,6 +309,8 @@ const ICONS = {
   plus: SVG('<path d="M5 12h14"/><path d="M12 5v14"/>'),
   command: SVG('<path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3"/>'),
   folder: SVG('<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/>'),
+  // Lucide "sliders-vertical" — Пульт.
+  pult: SVG('<path d="M4 21v-7"/><path d="M4 10V3"/><path d="M12 21v-9"/><path d="M12 8V3"/><path d="M20 21v-5"/><path d="M20 12V3"/><path d="M2 14h4"/><path d="M10 8h4"/><path d="M18 16h4"/>'),
   // Lucide "panel-left" — свернуть / развернуть левую панель.
   panelLeft: SVG('<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>'),
   // Lucide «list-checks» — план вкладки.
@@ -3809,10 +3811,7 @@ function showSettingsModal(tab) {
   // включая вкладку Пульта с каунтером и угловую капсулу с кнопками. Ширина/высота ведут
   // себя как реальные (см. renderTabPreview: класс раскладки берётся из боя).
   tabPreviewEl.innerHTML =
-    `<div class="pult-tab">
-       <span class="pult-name">Пульт</span>
-       <span class="pult-count">2</span>
-     </div>
+    `<div class="pult-row"><div class="pult-tab">${ICONS.pult}<span class="pult-count">2</span></div></div>
      <div class="tab active status-running">
        <span class="grip">${ICONS.grip}</span>
        <span class="dot"></span>
@@ -4814,14 +4813,15 @@ function relayoutTabs() {
   // "no sessions" hint keys off this class instead.
   document.body.classList.toggle('no-sessions', sessions.size === 0);
   const pultRow = document.createElement('div');
-  pultRow.className = 'pult-row' + (pultEnabled ? '' : ' no-pult');
+  pultRow.className = 'pult-row';
   if (pultEnabled || inboxEnabled) tabsEl.appendChild(pultRow);
   if (pultEnabled) {
-    const pt = document.createElement('div');
+    const pt = document.createElement('button');
+    pt.type = 'button';
     pt.className = 'pult-tab' + (pultOn ? ' active' : '');
     pt.title = `Пульт — кто ждёт ответа (${key('0')})`;
-    pt.innerHTML = '<span class="pult-name">Пульт</span>'
-      + '<span class="pult-count" hidden>0</span>';
+    pt.setAttribute('aria-label', 'Пульт');
+    pt.innerHTML = ICONS.pult + '<span class="pult-count" hidden>0</span>';
     pt.addEventListener('click', () => setPult(true));
     pultRow.appendChild(pt);
   }
@@ -4830,7 +4830,8 @@ function relayoutTabs() {
     it.type = 'button';
     it.className = 'inbox-tab' + (inboxOn ? ' active' : '');
     it.title = 'Входящие — вопросы коллег из трекера';
-    it.innerHTML = window.SWARM_INBOXVIEW.ICON + '<span class="inbox-name">Входящие</span><span class="inbox-count" hidden></span>';
+    it.innerHTML = window.SWARM_INBOXVIEW.ICON + '<span class="inbox-count" hidden></span>';
+    it.setAttribute('aria-label', 'Входящие');
     it.addEventListener('click', () => setInbox(true));
     pultRow.appendChild(it);
     renderInboxCount();
