@@ -13,6 +13,9 @@ const SCAN_MS = 30_000;
 const TAB_GONE_MS = 60_000;      // вкладка открывается не сразу, а после запуска Svarmo — тем более
 const TAB_IDLE_MS = 3 * 60_000;  // агент встал и ответа не написал
 const TAB_ASKS_MS = 15_000;       // вопрос на экране мог мелькнуть и закрыться сам
+// Выпуск 0.87.0, где «Входящие» появились: раньше этого подключиться было нельзя. Для тех, кто
+// подключился до того, как момент подключения стали запоминать.
+const BORN = Date.parse('2026-12-28T11:12:45Z');
 const OPEN_CHECK = 10;           // сколько ждущих вопросов за опрос проверить «не ответил ли уже сам»
 
 // Проекты в папке: только сами репозитории. `.git` файлом — это копия (worktree), не проект.
@@ -54,10 +57,14 @@ function createInbox(deps) {
       // Svarmo закрыли посреди отправки: ушло или нет — неизвестно, второй раз сами не шлём.
       if (i.state === 'sending') { i.state = 'ready'; i.error = 'Svarmo закрылся во время отправки. Проверьте в задаче, ушёл ли ответ.'; }
     }
+    const since = Number(d.since) || (d.token ? BORN : 0);
+    // Прежняя версия приносила и всё накопленное до подключения; нетронутое убираем.
+    const kept = d.since ? items : items.filter((i) => i.state !== 'new' || !(i.at < since));
     return {
+      since, skipped: d.skipped && typeof d.skipped === 'object' ? d.skipped : {},
       token: String(d.token || ''), org: String(d.org || ''), me: d.me || null, query: String(d.query || ''),
-      show: d.show !== false, line: String(d.line || ''), first: d.first !== false, lastAt: d.lastAt || 0,
-      settings: I.normalizeSettings(d.settings), marks: d.marks && typeof d.marks === 'object' ? d.marks : {}, items,
+      show: d.show !== false, line: String(d.line || ''), lastAt: d.lastAt || 0,
+      settings: I.normalizeSettings(d.settings), marks: d.marks && typeof d.marks === 'object' ? d.marks : {}, items: kept,
     };
   }
   function save() {
@@ -112,7 +119,7 @@ function createInbox(deps) {
       if (!ids.length) return { ok: false, error: 'Трекер не сказал, кто вы' };
       const p = await t.pending(u.login);
       if (!p.ok) return { ok: false, error: `Вход есть, а поиск вопросов не сработал: ${p.error}` };
-      Object.assign(S, { token, org, me: { ids, login: String(u.login || ''), name: String(u.display || u.login || '') }, query: p.query || '', first: true, lastAt: 0, marks: {}, items: [] });
+      Object.assign(S, { token, org, me: { ids, login: String(u.login || ''), name: String(u.display || u.login || '') }, query: p.query || '', since: now(), skipped: {}, lastAt: 0, marks: {}, items: [] });
       tracker = t; error = '';
     } finally { connecting = false; }
     changed();
@@ -120,7 +127,7 @@ function createInbox(deps) {
     return { ok: true };
   }
   function disconnect() {
-    Object.assign(S, { token: '', org: '', me: null, query: '', first: true, lastAt: 0, marks: {}, items: [] });
+    Object.assign(S, { token: '', org: '', me: null, query: '', since: 0, skipped: {}, lastAt: 0, marks: {}, items: [] });
     tracker = null; error = '';
     changed();
   }
@@ -138,7 +145,6 @@ function createInbox(deps) {
       if (stale()) return;
       if (!r.ok) { error = r.error; return; }
       S.query = r.query || S.query;
-      const first = S.first;
       const keys = new Set();
       let failed = '';
       for (const issue of r.issues) {
@@ -146,12 +152,15 @@ function createInbox(deps) {
         keys.add(issue.key);
         const mark = [issue.updatedAt, issue.lastCommentUpdatedAt].filter(Boolean).join('|');
         if (mark && S.marks[issue.key] === mark) continue;
+        // С подключения в задаче ничего не менялось — нового призыва там нет, комментарии не качаем.
+        const touched = [issue.updatedAt, issue.lastCommentUpdatedAt].map((v) => Date.parse(v || '')).filter(Boolean);
+        if (touched.length && Math.max(...touched) < S.since) continue;
         const c = await t.comments(issue.key);
         if (stale()) return;
         if (!c.ok) { failed = c.error; continue; }
         S.marks[issue.key] = mark;
         const q = I.openQuestion(c.comments, S.me.ids);
-        if (q) take(issue, q, first);
+        if (q && q.at >= S.since && S.skipped[issue.key] !== q.commentId) take(issue, q);
       }
       // Ответили руками в самом Трекере — вопрос больше не ждёт.
       for (const i of S.items.filter((x) => I.WAITING.includes(x.state) && !keys.has(x.key)).slice(0, OPEN_CHECK)) {
@@ -161,23 +170,20 @@ function createInbox(deps) {
       }
       for (const k of Object.keys(S.marks)) if (!keys.has(k)) delete S.marks[k];
       error = failed;
-      if (!failed) S.first = false;
     } finally {
       checking = false;
       if (!stale()) { S.lastAt = now(); changed(); }
     }
   }
 
-  function take(issue, q, first) {
+  function take(issue, q) {
     let i = find(issue.key);
     if (i && i.commentId === q.commentId) return;
     if (!i) { i = { key: issue.key }; S.items.push(i); }
     Object.assign(i, q, {
       title: String(issue.summary || ''), description: String(issue.description || ''), repos: I.repositoriesOf(issue),
       summary: '', reply: '', note: '', error: '', fixed: false, candidates: [], doneAt: 0, autoSend: false, goal: '',
-      // Всё, что накопилось до подключения, только показываем: иначе первая же проверка открыла
-      // бы вкладки по вопросам месячной давности.
-      state: first || S.settings.level === 'notify' ? 'new' : 'triaging',
+      state: S.settings.level === 'notify' ? 'new' : 'triaging',
     });
     log(`входящие: ${i.key} — новый вопрос`);
   }
@@ -302,9 +308,16 @@ function createInbox(deps) {
     const waiting = I.WAITING.includes(i.state);
     const go = (o) => { Object.assign(i, { state: 'queued', error: '' }, o); changed(); tick(); };
     if (what === 'open') { const t = liveTab(i); if (t) deps.showTab(t.id); return; }
+    // Пропустить можно и то, чем уже занялся агент; только уходящий ответ не остановить. Помним
+    // отдельно от списка: из него закрытое со временем уходит, а призыв в Трекере остаётся.
+    if (what === 'dismiss' && (waiting || (I.BUSY.includes(i.state) && i.state !== 'sending'))) {
+      S.skipped[i.key] = i.commentId;
+      Object.assign(i, { state: 'dismissed', doneAt: now(), error: '' });
+      changed();
+      return;
+    }
     if (!waiting) return;
-    if (what === 'dismiss') { Object.assign(i, { state: 'dismissed', doneAt: now(), error: '' }); changed(); }
-    else if (what === 'send') await send(i, arg, false);
+    if (what === 'send') await send(i, arg, false);
     else if (what === 'triage') {
       // «Разобрать» руками всегда останавливается на разборе, даже если ступень выше.
       Object.assign(i, { state: 'triaging', want: 'triage', error: '' }); changed(); tick();

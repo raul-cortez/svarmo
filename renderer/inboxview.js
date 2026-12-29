@@ -28,7 +28,7 @@
   // Кнопки карточки: [действие, подпись, аргумент]. Первая — главная.
   function buttonsFor(i, projects, writing) {
     if (writing) return [['send', 'Отправить'], ['cancel', 'Отмена']];
-    const no = ['dismiss', 'Не отвечать'];
+    const no = ['dismiss', 'Пропустить'];
     const mine = ['write', 'Ответить самому'];
     const open = i.tab ? [['open', 'Открыть вкладку']] : [];
     const name = (p) => (projects.find((x) => x.path === p) || {}).name || base(p);
@@ -39,11 +39,12 @@
         const list = i.candidates.length ? i.candidates : projects.filter((p) => p.on).map((p) => p.path).slice(0, 8);
         return [...list.map((p) => ['project', name(p), p]), mine, no];
       }
-      case 'personal': return [['write', 'Ответить'], ['dismiss', 'Скрыть']];
+      case 'personal': return [['write', 'Ответить'], no];
       case 'ready': return i.fixed ? [['send', 'Отправить ответ'], ...open, no]
         : [['send', 'Отправить ответ'], ['fix', 'Починить и ответить'], ...open, no];
       case 'stalled': return [...open, ['retry', 'Начать заново'], mine, no];
-      case 'working': return open;
+      case 'triaging': case 'queued': return [no];
+      case 'working': return [...open, no];
       default: return [];
     }
   }
@@ -76,7 +77,7 @@
       const text = drafts.has(did(i)) ? drafts.get(did(i)) : i.reply;
       const lines = [];
       if (waiting) lines.push(`<div class="inb-q">${esc(i.author)}: «${esc(i.text)}»</div>`);
-      else if (done) lines.push(`<div class="inb-q">${esc(i.author)}${i.project ? ` · <b>${esc(base(i.project))}</b>` : ''} · ${i.state === 'dismissed' ? 'без ответа' : esc(i.note || (i.fixed ? 'исправлено, ответ отправлен' : 'ответ отправлен'))}</div>`);
+      else if (done) lines.push(`<div class="inb-q">${esc(i.author)}${i.project ? ` · <b>${esc(base(i.project))}</b>` : ''} · ${i.state === 'dismissed' ? 'пропущено' : esc(i.note || (i.fixed ? 'исправлено, ответ отправлен' : 'ответ отправлен'))}</div>`);
       else lines.push(`<div class="inb-q">${esc(i.author)} · ${statusLine(i)}</div>`);
       if (waiting) {
         const said = [i.note || i.summary, i.project ? `Проект <b>${esc(base(i.project))}</b>.` : ''];
@@ -106,7 +107,7 @@
 
     function connectForm(note) {
       return `<section class="set-group"><div class="set-group-h">Яндекс Трекер</div>
-        ${note ? '<span class="set-note">Сюда приходят вопросы, в которых вас позвали в комментариях к задачам. Подключите Трекер, чтобы начать.</span>' : ''}
+        ${note ? '<span class="set-note">Сюда приходят вопросы, в которых вас позвали в комментариях к задачам. Подключите Трекер, чтобы начать: придут призывы с этого момента, старые не появятся.</span>' : ''}
         <div class="tg-row"><input class="set-input set-code" type="password" data-f="token" data-inp="token" placeholder="OAuth-токен" autocomplete="off" spellcheck="false" />
           <input class="set-input set-code inb-org" data-f="org" data-inp="org" placeholder="ID организации" autocomplete="off" spellcheck="false" />
           ${btn('connect', st.connecting ? 'Подключаю…' : 'Подключить', { main: true, off: st.connecting })}</div>

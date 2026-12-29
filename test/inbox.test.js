@@ -131,7 +131,7 @@ function rig(settings = {}, triage = { summary: 'Сломан фильтр', nee
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'inbox-')));
   const lk = path.join(dir, 'lk');
   fs.mkdirSync(path.join(lk, '.git'), { recursive: true });
-  const w = { dir, lk, now: at(28, 12).getTime(), issues: [], comments: {}, sent: [], tabs: {}, opened: [], typed: [], closed: [], replyResult: { ok: true } };
+  const w = { dir, lk, now: Date.parse('2026-12-28T09:59:00Z'), issues: [], comments: {}, sent: [], tabs: {}, opened: [], typed: [], closed: [], replyResult: { ok: true } };
   const deps = {
     file: path.join(dir, 'inbox.json'), now: () => w.now, push: () => {}, openCwds: () => [lk],
     tracker: () => ({
@@ -152,7 +152,7 @@ function rig(settings = {}, triage = { summary: 'Сломан фильтр', nee
   w.box.set({ settings });
   w.connect = async () => { await w.box.connect({ token: 'T', org: '1' }); await settle(); };
   w.add = async (key, n = 1, over) => {
-    w.issues = [...w.issues.filter((i) => i.key !== key), { key, summary: 'Фильтры', updatedAt: key + n }];
+    w.issues = [...w.issues.filter((i) => i.key !== key), { key, summary: 'Фильтры', updatedAt: `2026-12-28T10:00:0${n}.000+0000` }];
     w.comments[key] = [...(w.comments[key] || []), ask(n, over)];
     w.box.check(); await settle(); w.box.tick(); await settle(); w.box.tick(); await settle();
   };
@@ -165,13 +165,44 @@ function rig(settings = {}, triage = { summary: 'Сломан фильтр', nee
   return w;
 }
 
-test('накопленное до подключения только показывается', async () => {
-  const w = rig({ level: 'auto' });
-  w.issues = [{ key: 'A-1', summary: 's', updatedAt: '1' }]; w.comments['A-1'] = [ask(1)];
-  await w.connect(); w.box.tick(); await settle();
+const OLD = { createdAt: '2026-12-01T10:00:00.000+0000' };
+
+test('призывы до подключения не берём, новый в той же задаче — берём', async () => {
+  const w = rig({ level: 'notify' });
+  w.issues = [{ key: 'A-1', summary: 's', updatedAt: '2026-12-28T10:00:00.000+0000' }]; w.comments['A-1'] = [ask(1, OLD)];
+  await w.connect();
+  assert.strictEqual(w.box.state().items.length, 0);
+  await w.add('A-1', 2);
+  assert.strictEqual(w.item('A-1').commentId, 'c2');
+});
+
+test('пропущенный призыв не возвращается, даже когда выпал из списка; новый приходит', async () => {
+  const w = rig({ level: 'notify' }); await w.connect(); await w.add('A-1');
+  await w.box.act({ key: 'A-1', act: 'dismiss' });
+  assert.strictEqual(w.item('A-1').state, 'dismissed');
+  w.now += 15 * 86400_000; w.box.set({});
+  assert.strictEqual(w.item('A-1'), undefined);
+  w.box = w.make();
+  w.issues[0].updatedAt = '2027-01-10T10:00:00.000+0000'; w.box.check(); await settle();
+  assert.strictEqual(w.item('A-1'), undefined);
+  await w.add('A-1', 2);
   assert.strictEqual(w.item('A-1').state, 'new');
-  assert.strictEqual(w.opened.length, 0);
-  assert.strictEqual(w.box.state().waiting, 1);
+});
+
+test('пропустить можно и то, над чем агент уже работает: ответ не уйдёт', async () => {
+  const w = rig({ level: 'auto' }); await w.connect(); await w.add('A-1');
+  assert.strictEqual(w.item('A-1').state, 'working');
+  await w.box.act({ key: 'A-1', act: 'dismiss' });
+  await w.answer({ reply: 'Починил' });
+  assert.deepStrictEqual([w.item('A-1').state, w.sent.length], ['dismissed', 0]);
+});
+
+test('подключённым раньше: нетронутое старьё уходит, начатое и свежее остаётся', () => {
+  const w = rig(); const f = path.join(w.dir, 'inbox.json');
+  const old = Date.parse('2026-02-10T10:00:00Z'), fresh = Date.parse('2026-12-29T03:00:00Z');
+  fs.writeFileSync(f, JSON.stringify({ token: 'T', org: '1', me: { ids: ['11'] }, first: false,
+    items: [{ key: 'A-1', state: 'new', at: old }, { key: 'A-2', state: 'ready', at: old }, { key: 'A-3', state: 'new', at: fresh }] }));
+  assert.deepStrictEqual(w.make().state().items.map((i) => i.key), ['A-2', 'A-3']);
 });
 
 test('токен не попадает в окно, файл закрыт от чужих', async () => {
