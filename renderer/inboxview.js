@@ -7,6 +7,23 @@
   const ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><rect x="1.8" y="3.3" width="12.4" height="9.4" rx="1.8"/><path d="M2.3 4.4 8 8.9l5.7-4.5"/></svg>';
   const WAITING = ['new', 'triaged', 'ask', 'personal', 'ready', 'stalled'];
   const BUSY = ['triaging', 'queued', 'working', 'sending'];
+  // Разделы экрана — путь вопроса: пришёл, им занялись, закрыт или пропущен. Разбор идёт прямо на
+  // карточке в «Новых»: это секунды, и прыгать ей из-за них некуда.
+  const TABS = [
+    ['new', 'Новые', ['new', 'triaging', 'triaged', 'ask', 'personal'], 'Новых вопросов нет'],
+    ['work', 'В работе', ['ready', 'stalled', 'sending', 'working', 'queued'], 'Сейчас ничего не делается'],
+    ['done', 'Сделано', ['sent'], 'За две недели ничего не закрыто'],
+    ['skip', 'Пропущенные', ['dismissed'], 'Вы ничего не пропускали'],
+  ];
+  const tabOf = (state) => (TABS.find((t) => t[2].includes(state)) || TABS[0])[0];
+
+  // Начало комментария вместо сути, пока её никто не написал: без разметки, цитат и обращений.
+  function gist(text) {
+    return String(text || '').replace(/^\s*>.*$/gm, ' ').replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/(^|\s)@[\w.-]+,?/g, '$1').replace(/[*_`#]{2,}|`/g, '')
+      .replace(/\s+/g, ' ').trim() || String(text || '').replace(/\s+/g, ' ').trim();
+  }
+
   const LEVELS = [
     ['notify', 'Только сообщить', '«Вас зовут в DE-3102». Дальше вы сами.'],
     ['triage', 'Разобрать', 'Коротко: чего хотят, какой это проект, нужно ли чинить. Проект не открывается.'],
@@ -40,33 +57,44 @@
     const name = (p) => (projects.find((x) => x.path === p) || {}).name || base(p);
     switch (i.state) {
       case 'new': return [['triage', 'Разобрать'], mine, no];
-      case 'triaged': return [['prepare', 'Подготовить ответ'], ['fix', 'Починить и ответить'], mine, no];
+      case 'triaged': return [['prepare', 'Подготовить ответ'], ['fix', 'Починить и ответить'], ['other', 'Другой проект'], mine, no];
       case 'ask': {
-        const list = i.candidates.length ? i.candidates : projects.filter((p) => p.on).map((p) => p.path).slice(0, 8);
+        const list = i.candidates.length ? i.candidates : projects.filter((p) => p.on).map((p) => p.path).slice(0, 20);
         return [...list.map((p) => ['project', name(p), p]), mine, no];
       }
       case 'personal': return [['write', 'Ответить'], no];
       case 'ready': return i.fixed ? [['send', 'Отправить ответ'], ...open, no]
         : [['send', 'Отправить ответ'], ['fix', 'Починить и ответить'], ...open, no];
-      case 'stalled': return [...open, ['retry', 'Начать заново'], mine, no];
+      case 'stalled': return [...open, ['retry', 'Начать заново'], ['other', 'Другой проект'], mine, no];
+      case 'dismissed': return [['restore', 'Вернуть']];
       case 'triaging': case 'queued': return [no];
       case 'working': return [...open, no];
       default: return [];
     }
   }
 
-  function statusLine(i) {
+  // Что с вопросом сейчас, одной строкой. '' — ничего, ждёт первого шага.
+  function statusLine(i, now) {
     const p = i.project ? ` <b>${esc(base(i.project))}</b>` : '';
-    if (i.state === 'triaging') return 'разбираюсь, чего хотят';
-    if (i.state === 'queued') return `ждёт свободной вкладки ·${p}`;
-    if (i.state === 'working') return `${i.goal === 'fix' ? 'чинится' : 'готовится ответ'} во вкладке${p}`;
-    if (i.state === 'sending') return 'отправляю ответ';
-    return '';
+    switch (i.state) {
+      case 'triaging': return 'Claude читает вопрос, это займёт до минуты…';
+      case 'triaged': return i.project ? `Проект${p}. Что делаем?` : 'Что делаем?';
+      case 'personal': return 'Вопрос лично к вам, проект не нужен.';
+      case 'ask': return i.project ? 'В каком проекте разбираться?' : 'Непонятно, чей это вопрос. Выберите проект.';
+      case 'queued': return `Ждёт свободной вкладки в проекте${p}.`;
+      case 'working': return `${i.goal === 'fix' ? 'Агент чинит' : 'Агент готовит ответ'} в проекте${p}${i.startedAt ? `, ${ago(i.startedAt, now)}` : ''}.${i.now ? ` Сейчас: ${esc(i.now)}` : ''}`;
+      case 'sending': return 'Отправляю ответ…';
+      case 'ready': return `${i.fixed ? 'Правка сделана, ответ' : 'Ответ'} готов: проверьте и отправьте.${p ? ` Проект${p}.` : ''}`;
+      case 'sent': return `${i.fixed ? 'Исправлено, ответ отправлен' : i.reply ? 'Ответ отправлен' : 'Закрыто'}${i.auto ? ' без вас' : ''}.${p ? ` Проект${p}.` : ''}`;
+      default: return '';
+    }
   }
 
   function createInboxView({ el, swarm, onState, pickFolder }) {
     let st = null;
     let page = 'list';
+    let tab = 'new';
+    let moved = '';              // задача, с которой человек только что что-то сделал
     let find = '';
     let connectErr = '';
     const drafts = new Map();    // вопрос → что человек пишет: перерисовка не должна это терять
@@ -78,47 +106,62 @@
     function card(i, now) {
       const wr = writing.has(did(i));
       const waiting = WAITING.includes(i.state);
-      const done = !waiting && !BUSY.includes(i.state);
       const edit = waiting && (i.state === 'ready' || wr);
       const text = drafts.has(did(i)) ? drafts.get(did(i)) : i.reply;
-      const lines = [];
-      if (waiting) lines.push(`<div class="inb-q">${esc(i.author)}: «${esc(i.text)}»</div>`);
-      else if (done) lines.push(`<div class="inb-q">${esc(i.author)}${i.project ? ` · <b>${esc(base(i.project))}</b>` : ''} · ${i.state === 'dismissed' ? 'пропущено' : esc(i.note || (i.fixed ? 'исправлено, ответ отправлен' : 'ответ отправлен'))}${i.auto ? ' · отправлено без вас' : ''}</div>`);
-      else lines.push(`<div class="inb-q">${esc(i.author)} · ${statusLine(i)}</div>`);
-      if (waiting) {
-        const said = [i.note || i.summary, i.project ? `Проект <b>${esc(base(i.project))}</b>.` : ''];
-        const t = [said[0] ? esc(said[0]) : '', said[1],
-          i.state === 'personal' ? 'Вопрос лично к вам, проект не нужен.' : '',
-          i.state === 'ask' ? (i.candidates.length ? 'Подходят несколько проектов, выберите нужный.' : 'Не понял, чей это вопрос. Выберите проект.') : '',
-          i.state === 'ready' && i.fixed ? 'Правка сделана.' : ''].filter(Boolean).join(' ');
-        if (t) lines.push(`<div class="inb-r">${t}</div>`);
-      }
+      const fold = (id, title, body) => `<details class="inb-more" data-f="${id}:${esc(did(i))}"><summary>${title}</summary><div>${esc(body)}</div></details>`;
+      const lines = [`<div class="inb-need">${esc(i.summary || gist(i.text))}</div>`];
+      const status = statusLine(i, now);
+      if (status) lines.push(`<div class="inb-st${BUSY.includes(i.state) ? ' is-busy' : ''}"><span>${status}</span></div>`);
+      if (i.note) lines.push(`<div class="inb-st"><span>${esc(i.note)}</span></div>`);
       if (i.error) lines.push(`<div class="inb-e">${esc(i.error)}</div>`);
       if (edit) lines.push(`<textarea class="set-input inb-a" data-draft="${esc(did(i))}" data-f="d:${esc(did(i))}" rows="3" placeholder="Ваш ответ">${esc(text)}</textarea>`);
-      if (done && i.state === 'sent' && i.reply) lines.push(`<details class="inb-sent" data-f="s:${esc(did(i))}"><summary>Что отправлено</summary><div>${esc(i.reply)}</div></details>`);
       const bs = buttonsFor(i, st.projects, wr);
       if (bs.length) lines.push(`<div class="inb-b">${bs.map(([a, l, arg], n) => btn(a, l, { key: i.key, arg, main: n === 0 && waiting && i.state !== 'ask' })).join('')}</div>`);
-      return `<article class="inb-c" data-item="${esc(i.key)}"><div class="inb-t"><a href="#" data-act="link" data-arg="${esc(i.url)}">${esc(i.key)}</a><span>${esc(i.title)}</span><i>${ago(done ? i.doneAt : i.at, now)}</i></div>${lines.join('')}</article>`;
+      if (i.state === 'sent' && i.reply) lines.push(fold('s', 'Что отправлено', i.reply));
+      lines.push(fold('c', 'Комментарий целиком', i.text));
+      return `<article class="inb-c" data-item="${esc(i.key)}"><div class="inb-t"><a href="#" data-act="link" data-arg="${esc(i.url)}">${esc(i.key)}</a><span>${esc(i.title)}</span><i>${esc(i.author)} · ${ago(i.doneAt || i.at, now)}</i></div>${lines.join('')}</article>`;
     }
 
     // Сделанное без человека не должно пройти мимо него: сводка висит, пока он её не закроет.
     function report() {
       const r = st.report;
       if (!r || !r.sent) return '';
-      return `<div class="inb-rep"><span>Без вас: отвечено ${r.sent}${r.fixed ? `, починено ${r.fixed}` : ''}.${st.waiting ? ` Ждут вас: ${st.waiting}.` : ''}</span>${btn('todone', 'Показать')}${btn('ack', 'Понятно')}</div>`;
+      return `<div class="inb-rep"><span>Без вас: отвечено ${r.sent}${r.fixed ? `, починено ${r.fixed}` : ''}.${st.waiting ? ` Ждут вас: ${st.waiting}.` : ''}</span>${tab === 'done' ? '' : btn('tab', 'Показать', { arg: 'done' })}${btn('ack', 'Понятно')}</div>`;
+    }
+
+    const inTab = (id) => st.items.filter((i) => tabOf(i.state) === id);
+
+    // Счётчик раздела жёлтый, когда в нём что-то ждёт человека.
+    function tabsBar() {
+      return `<nav class="inb-tabs">${TABS.map(([id, name]) => {
+        const l = inTab(id);
+        const call = id === 'work' && l.some((i) => WAITING.includes(i.state));
+        return `<button type="button" data-act="tab" data-arg="${id}" data-f="tab-${id}"${tab === id ? ' class="on" aria-current="page"' : ''}>${name}${l.length ? `<b${call ? ' class="call"' : ''}>${l.length}</b>` : ''}</button>`;
+      }).join('')}</nav>`;
+    }
+
+    // Карточка ушла в другой раздел по кнопке человека — говорим, куда.
+    function movedBar() {
+      const i = moved && st.items.find((x) => x.key === moved);
+      if (!i || tabOf(i.state) === tab) return '';
+      const [id, name] = TABS.find((t) => t[0] === tabOf(i.state));
+      return `<div class="inb-moved"><span>${esc(i.key)} теперь в разделе «${name}»</span>${i.state === 'dismissed' ? btn('restore', 'Вернуть', { key: i.key }) : ''}${btn('tab', 'Показать', { arg: id })}</div>`;
     }
 
     function listPage() {
       const now = Date.now();
-      const by = (list, f) => st.items.filter((i) => list.includes(i.state)).sort((a, b) => (b[f] || 0) - (a[f] || 0));
-      const days = new Map();
-      for (const i of by(['sent', 'dismissed'], 'doneAt')) {
-        const h = 'Сделано ' + dayName(i.doneAt, now);
-        days.set(h, [...(days.get(h) || []), i]);
-      }
-      const secs = [['Ждут вас', by(WAITING, 'at')], ['В работе', by(BUSY, 'at')], ...days];
-      const body = secs.filter(([, l]) => l.length).map(([h, l]) => `<div class="inb-sec"${h.startsWith('Сделано') ? ' data-done' : ''}>${h}</div>${l.map((i) => card(i, now)).join('')}`).join('');
-      return report() + body || '<div class="inb-empty">Вас никто не звал</div>';
+      const [, , order, none] = TABS.find((t) => t[0] === tab);
+      const closed = tab === 'done' || tab === 'skip';
+      const items = inTab(tab).sort((a, b) => (closed ? b.doneAt - a.doneAt
+        : (tab === 'work' ? order.indexOf(a.state) - order.indexOf(b.state) : 0) || b.at - a.at));
+      let day = '';
+      const list = items.map((i) => {
+        const d = closed ? dayName(i.doneAt, now) : '';
+        const head = d !== day ? `<div class="inb-sec">${d[0].toUpperCase()}${d.slice(1)}</div>` : '';
+        day = d;
+        return head + card(i, now);
+      }).join('');
+      return report() + (list || `<div class="inb-empty">${none}</div>`);
     }
 
     function connectForm(note) {
@@ -173,7 +216,7 @@
       const opened = [...el.querySelectorAll('details[open]')].map((x) => x.dataset.f);
       const sizes = [...el.querySelectorAll('textarea[data-f]')].map((x) => [x.dataset.f, x.style.height]);
       const oldBody = el.querySelector('.inb-body');
-      const top = oldBody && oldBody.dataset.page === page ? oldBody.scrollTop : 0;
+      const top = oldBody && oldBody.dataset.page === `${page}/${tab}` ? oldBody.scrollTop : 0;
       const prl = el.querySelector('[data-scroll="prl"]');
       const prlTop = prl ? prl.scrollTop : 0;
 
@@ -182,7 +225,8 @@
       el.innerHTML = `<header class="inb-top"><h1>Входящие</h1><span>${st.connected ? `Яндекс Трекер${when ? ' · ' + when : ''}` : ''}</span><span class="sp"></span>
         ${!st.connected ? '' : setup ? btn('list', 'Назад к списку') : btn('check', 'Проверить сейчас', { off: st.checking }) + btn('settings', 'Настроить')}</header>
         ${st.error ? `<div class="inb-err">${esc(st.error)}</div>` : ''}
-        <div class="inb-body" data-page="${page}">${setup ? settingsPage() : listPage()}</div>`;
+        ${setup ? '' : tabsBar()}
+        <div class="inb-body" data-page="${page}/${tab}">${setup ? settingsPage() : listPage()}</div>${setup ? '' : movedBar()}`;
 
       for (const k of Object.keys(typed)) { const x = el.querySelector(`[data-inp="${k}"]`); if (x) x.value = typed[k]; }
       const byF = (f) => [...el.querySelectorAll('[data-f]')].find((x) => x.dataset.f === f);
@@ -217,7 +261,7 @@
       if (act === 'link') swarm.openExternal(arg);
       else if (act === 'check') swarm.inboxCheck();
       else if (act === 'ack') swarm.inboxAct({ act });
-      else if (act === 'todone') { const x = el.querySelector('[data-done]'); if (x) x.scrollIntoView({ block: 'start', behavior: 'smooth' }); }
+      else if (act === 'tab') { tab = arg; moved = ''; render(); }
       else if (act === 'settings' || act === 'list') { page = act; find = ''; render(); }
       else if (act === 'disconnect') { page = 'list'; swarm.inboxDisconnect(); }
       else if (act === 'connect') {
@@ -238,8 +282,8 @@
       else if (i && act === 'cancel') { writing.delete(did(i)); drafts.delete(did(i)); render(); }
       else if (i && act === 'send') {
         const text = drafts.has(did(i)) ? drafts.get(did(i)) : i.reply;
-        if (text.trim()) swarm.inboxAct({ key, act, arg: text });
-      } else if (i) swarm.inboxAct({ key, act, arg });
+        if (text.trim()) { moved = key; swarm.inboxAct({ key, act, arg: text }); }
+      } else if (i) { moved = act === 'open' ? '' : key; swarm.inboxAct({ key, act, arg }); }
     }
     el.addEventListener('click', (e) => {
       const t = e.target.closest('[data-act]');
@@ -270,7 +314,7 @@
     return { update, render, state: () => st };
   }
 
-  const api = { createInboxView, buttonsFor, ago, dayName, ICON };
+  const api = { createInboxView, buttonsFor, ago, dayName, tabOf, gist, statusLine, ICON };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.SWARM_INBOXVIEW = api;
 })(typeof self !== 'undefined' ? self : this);

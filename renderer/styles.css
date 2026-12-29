@@ -4362,16 +4362,28 @@ body.inbox-on #stage.plan-open { padding-right: 0; }
 .inb-t a:hover { color: var(--accent); }
 .inb-t span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .inb-t i { margin-left: auto; font-style: normal; font-size: 11px; color: var(--muted); white-space: nowrap; }
-.inb-q { margin-top: 4px; font-size: 12px; line-height: 1.5; color: var(--muted); white-space: pre-line; overflow-wrap: anywhere; max-height: 9em; overflow-y: auto; }
-.inb-r { margin-top: 7px; font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; }
+/* Суть — не больше трёх строк; полный текст под «Комментарий целиком», своей прокрутки у карточки нет. */
+.inb-need { margin-top: 6px; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.inb-st { margin-top: 5px; font-size: 12px; line-height: 1.5; color: var(--muted); overflow-wrap: anywhere; }
+.inb-st b { color: var(--text); font-weight: 600; }
+.inb-st.is-busy { display: flex; align-items: baseline; gap: 8px; }
+.inb-st.is-busy::before { content: ''; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--run); }
+.inb-tabs { flex: none; display: flex; gap: 4px; padding: 8px 14px; border-bottom: 1px solid var(--border); }
+.inb-tabs button { display: inline-flex; align-items: center; gap: 7px; padding: 5px 11px; border: 0; border-radius: 8px; background: none; color: var(--muted); font: 500 12.5px var(--ui); cursor: pointer; }
+.inb-tabs button:hover { color: var(--text); }
+.inb-tabs .on { color: var(--text); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.inb-tabs b { font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--muted); }
+.inb-tabs b.call { padding: 0 5px; border-radius: 8px; background: var(--permission); color: #101418; }
+.inb-moved { flex: none; display: flex; align-items: center; gap: 7px; padding: 8px 18px; border-top: 1px solid var(--border); font-size: 12.5px; }
+.inb-moved span { flex: 1; min-width: 0; }
 .inb-e { margin-top: 7px; font-size: 12px; line-height: 1.5; color: var(--permission); }
 .inb-a { display: block; width: 100%; box-sizing: border-box; margin-top: 9px; resize: vertical; min-height: 62px; line-height: 1.5; }
 .inb-b { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 9px; }
 .set-check-btn.is-main { border-color: var(--accent); color: var(--accent); }
 #inbox-view .set-check-btn:disabled { opacity: .5; cursor: default; }
-.inb-sent { margin-top: 6px; font-size: 12px; color: var(--muted); }
-.inb-sent summary { cursor: pointer; }
-.inb-sent div { margin-top: 5px; white-space: pre-line; overflow-wrap: anywhere; color: var(--text); line-height: 1.5; }
+.inb-more { margin-top: 6px; font-size: 12px; color: var(--muted); }
+.inb-more summary { cursor: pointer; }
+.inb-more div { margin-top: 5px; white-space: pre-line; overflow-wrap: anywhere; color: var(--text); line-height: 1.5; }
 .inb-set { max-width: 640px; margin: 0 auto; }
 .inb-set a { color: var(--accent); }
 .inb-org { flex: 0 1 10rem !important; }

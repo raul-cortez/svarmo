@@ -75,7 +75,12 @@ test('разбор: JSON среди болтовни, мусор — null, ма�
   assert.strictEqual(I.parseTriage('не знаю'), null);
   const P = [{ path: '/w/lk', name: 'lk', on: true }, { path: '/w/api', name: 'api', on: true }];
   assert.strictEqual(I.route({}, { needsProject: false, projects: [] }, P, 'auto').state, 'personal');
-  assert.deepStrictEqual(I.route({}, { needsProject: true, projects: ['lk', 'api'] }, P, 'auto').candidates, ['/w/lk', '/w/api']);
+  const to = (repos, projects) => I.route({ repos }, { needsProject: true, projects }, P, 'triage');
+  assert.strictEqual(to([], ['api', 'lk']).project, '/w/api', 'несколько догадок — первая');
+  assert.strictEqual(to(['lk', 'api'], ['api']).project, '/w/api', 'несколько в задаче — по смыслу');
+  assert.strictEqual(to(['api', 'lk'], []).project, '/w/api', 'смысл не помог — первый в задаче');
+  assert.strictEqual(to(['чужой'], ['lk']).project, '/w/lk', 'в задаче неотмеченный — по смыслу');
+  assert.strictEqual(to([], []).state, 'ask');
   assert.strictEqual(I.route({}, { needsProject: true, projects: ['lk'] }, P, 'triage').state, 'triaged');
   assert.deepStrictEqual(I.route({ repos: ['api'] }, { needsProject: true, projects: ['lk'] }, P, 'fix'),
     { state: 'queued', project: '/w/api', goal: 'fix', autoSend: false });
@@ -197,6 +202,23 @@ test('пропустить можно и то, над чем агент уже �
   assert.deepStrictEqual([w.item('A-1').state, w.sent.length], ['dismissed', 0]);
 });
 
+test('пропущенное можно вернуть; чем занят агент — видно по дайджесту его вкладки', async () => {
+  const w = rig(); await w.connect(); await w.add('A-1');
+  Object.values(w.tabs)[0].digest = 'ищу, где теряется фильтр';
+  assert.strictEqual(w.item('A-1').now, 'ищу, где теряется фильтр');
+  await w.box.act({ key: 'A-1', act: 'dismiss' });
+  assert.strictEqual(w.item('A-1').now, '');
+  await w.box.act({ key: 'A-1', act: 'restore' });
+  assert.deepStrictEqual([w.item('A-1').state, w.item('A-1').summary], ['new', 'Сломан фильтр']);
+});
+
+test('вид: у каждого состояния есть раздел, разбор остаётся в «Новых», суть без разметки', () => {
+  const V = require('../renderer/inboxview');
+  assert.deepStrictEqual(['triaging', 'ready', 'sent', 'dismissed'].map(V.tabOf), ['new', 'work', 'done', 'skip']);
+  for (const s of [...I.WAITING, ...I.BUSY, ...I.DONE]) assert.ok(V.buttonsFor({ state: s, candidates: [], tab: true }, [], false), s);
+  assert.strictEqual(V.gist('> старое\n@ivan, глянь [макет](http://x) ![](http://y)\n\n**срочно**'), 'глянь макет срочно');
+});
+
 test('отчёт: считает только ушедшее без человека, точку гасит взгляд, сводку — «Понятно»', async () => {
   const w = rig({ level: 'auto', maxTabs: 6 }); await w.connect();
   await w.add('A-1'); w.now += 1000; await w.answer({ reply: 'Починил', fixed: true });
@@ -299,8 +321,22 @@ test('предел вкладок: лишний ждёт, место освоб�
   assert.deepStrictEqual([w.closed.length, w.item('A-2').state], [1, 'working']);
 });
 
+test('проект сменили на карточке; прежний вопрос «какой проект» разбирается заново', async () => {
+  const w = rig({ level: 'triage' }); await w.connect(); await w.add('A-1');
+  assert.strictEqual(w.item('A-1').state, 'triaged');
+  await w.box.act({ key: 'A-1', act: 'other' });
+  assert.strictEqual(w.item('A-1').state, 'ask');
+  const f = path.join(w.dir, 'inbox.json');
+  const d = JSON.parse(fs.readFileSync(f)); d.items[0].candidates = [w.lk, '/x']; fs.writeFileSync(f, JSON.stringify(d));
+  w.box = w.make(); w.box.tick(); await settle();
+  assert.deepStrictEqual([w.item('A-1').state, w.item('A-1').project], ['triaged', w.lk]);
+});
+
 test('проект неясен — выбирает человек; чужой путь не принимается', async () => {
-  const w = rig({}, { summary: 'x', needsProject: true, projects: [] }); await w.connect(); await w.add('A-1');
+  const w = rig({}, { summary: 'x', needsProject: true, projects: [] });
+  const two = path.join(w.dir, 'two'); fs.mkdirSync(path.join(two, '.git'), { recursive: true });
+  w.box.set({ settings: { extra: [two] } });
+  await w.connect(); await w.add('A-1');
   assert.strictEqual(w.item('A-1').state, 'ask');
   await w.box.act({ key: 'A-1', act: 'project', arg: '/etc' });
   assert.strictEqual(w.item('A-1').state, 'ask');

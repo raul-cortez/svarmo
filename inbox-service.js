@@ -57,6 +57,8 @@ function createInbox(deps) {
       // Svarmo закрыли посреди отправки: ушло или нет — неизвестно, второй раз сами не шлём.
       if (i.state === 'sending') { i.state = 'ready'; i.error = 'Svarmo закрылся во время отправки. Проверьте в задаче, ушёл ли ответ.'; }
     }
+    // Раньше из нескольких подходящих проектов выбирал человек. Такие вопросы разбираем заново.
+    for (const i of items) if (i.state === 'ask' && (i.candidates || []).length) Object.assign(i, { state: 'triaging', want: 'triage', candidates: [] });
     const since = Number(d.since) || (d.token ? BORN : 0);
     // Прежняя версия приносила и всё накопленное до подключения; нетронутое убираем.
     const kept = d.since ? items : items.filter((i) => i.state !== 'new' || !(i.at < since));
@@ -85,6 +87,9 @@ function createInbox(deps) {
     return I.projectList({ found: scan.list, open: deps.openCwds(), extra: S.settings.extra, picks: S.settings.picks, origin: originOf });
   }
   const liveTab = (i) => { const t = i.tabKey ? deps.tab(i.tabKey) : null; return t && !t.dead ? t : null; };
+  // Чем агент занят прямо сейчас — дайджест его вкладки.
+  const nowIn = (i) => { const t = i.state === 'working' && liveTab(i); return (t && t.digest) || ''; };
+  let shownNow = '';
   const find = (key) => S.items.find((i) => i.key === key);
   const answerFile = (i) => path.join(i.project, svarmoDir.DIR, I.answerName(`${i.key}-${i.round || 0}`));
 
@@ -97,7 +102,8 @@ function createInbox(deps) {
         key: i.key, title: i.title, url: issueUrl(i.key), author: i.author, text: i.text, at: i.at, state: i.state,
         summary: i.summary || '', needsFix: !!i.needsFix, project: i.project || '', candidates: i.candidates || [],
         reply: i.reply || '', note: i.note || '', fixed: !!i.fixed, auto: !!i.auto, goal: i.goal || '', error: i.error || '',
-        commentId: i.commentId, round: i.round || 0, doneAt: i.doneAt || 0, tab: !!liveTab(i),
+        commentId: i.commentId, round: i.round || 0, doneAt: i.doneAt || 0, startedAt: i.startedAt || 0,
+        tab: !!liveTab(i), now: nowIn(i),
       })),
     };
   }
@@ -231,7 +237,7 @@ function createInbox(deps) {
     i.round = (i.round || 0) + 1;
     svarmoDir.ensure(i.project);
     svarmoDir.drop(answerFile(i));
-    const text = same && i.followUp ? I.fixPrompt(i, answerFile(i)) : I.tabPrompt(i, answerFile(i));
+    const text = same && i.followUp ? I.fixPrompt(i, answerFile(i)) : I.tabPrompt(i, answerFile(i), projects().filter((p) => p.on && p.path !== i.project).map((p) => p.path));
     if (same) { if (!deps.typeTo(t.id, text)) return undefined; }
     else {
       i.tabKey = crypto.randomUUID();
@@ -320,12 +326,19 @@ function createInbox(deps) {
       changed();
       return;
     }
+    if (what === 'restore' && i.state === 'dismissed') {
+      delete S.skipped[i.key];
+      Object.assign(i, { state: i.reply ? 'ready' : 'new', doneAt: 0 });
+      changed();
+      return;
+    }
     if (!waiting) return;
     if (what === 'send') await send(i, arg, false);
     else if (what === 'triage') {
       // «Разобрать» руками всегда останавливается на разборе, даже если ступень выше.
       Object.assign(i, { state: 'triaging', want: 'triage', error: '' }); changed(); tick();
-    } else if (what === 'project') {
+    } else if (what === 'other') { Object.assign(i, { state: 'ask', candidates: [], error: '' }); changed(); }
+    else if (what === 'project') {
       if (!projects().some((p) => p.path === arg)) return;
       const level = S.settings.level;
       go({ project: arg, ...I.goalFor(I.LEVELS.indexOf(level) < 2 ? 'prepare' : level) });
@@ -347,6 +360,8 @@ function createInbox(deps) {
     if (!S.token || !S.show) return;
     if (I.dueNow(S.settings, S.lastAt, now())) check();
     for (const i of S.items) if (i.state === 'working' || i.state === 'stalled') watch(i);
+    const doing = S.items.map(nowIn).join('\n');
+    if (doing !== shownNow) { shownNow = doing; deps.push(state()); }
     // Регион закрыт или прокси молчит — вопросы ждут в очереди, а не падают с ошибкой.
     if (deps.netOk && !deps.netOk()) return;
     triageNext();

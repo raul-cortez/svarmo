@@ -7394,7 +7394,7 @@ function inboxTriage(prompt) {
 function inboxTab(tabKey) {
   for (const [id, d] of det) {
     if (d.tabKey !== tabKey) continue;
-    return { id, cwd: d.cwd, status: d.status, dead: !!d.dead, bg: !!d.bg, auto: !!d.auto, draft: humanDraft(id, Date.now()) };
+    return { id, cwd: d.cwd, status: d.status, dead: !!d.dead, bg: !!d.bg, auto: !!d.auto, draft: humanDraft(id, Date.now()), digest: d.digestText || '' };
   }
   return null;
 }
