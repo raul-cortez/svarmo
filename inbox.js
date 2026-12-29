@@ -271,6 +271,12 @@ function counts(items) {
   return { waiting: items.filter((i) => WAITING.includes(i.state)).length };
 }
 
+// Что ушло без человека после отметки `after` — для сводки и точки на конверте.
+function report(items, after) {
+  const done = items.filter((i) => i.state === 'sent' && i.auto && (i.doneAt || 0) > (after || 0));
+  return { sent: done.length, fixed: done.filter((i) => i.fixed).length };
+}
+
 // Что хранить: всё живое, а законченное — две недели и не больше сотни.
 function prune(items, now) {
   const live = items.filter((i) => !DONE.includes(i.state));
@@ -283,5 +289,5 @@ module.exports = {
   LEVELS, EVERY, MAX_TABS, WAITING, BUSY, DONE,
   normalizeSettings, inWindow, dueNow, myIds, isMe, isRobot, openQuestion,
   repositoriesOf, projectList, matchProjects, triagePrompt, parseTriage, route, goalFor,
-  answerName, tabPrompt, fixPrompt, parseAnswer, looksSecret, canAutoSend, counts, prune,
+  answerName, tabPrompt, fixPrompt, parseAnswer, looksSecret, canAutoSend, counts, report, prune,
 };

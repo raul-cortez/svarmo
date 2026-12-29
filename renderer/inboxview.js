@@ -25,6 +25,12 @@
     return `${Math.floor(m / 1440)} дн`;
   }
 
+  function dayName(ms, now) {
+    const start = (t) => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
+    const n = Math.round((start(now) - start(ms)) / 86400_000);
+    return n <= 0 ? 'сегодня' : n === 1 ? 'вчера' : new Date(ms).toLocaleDateString('ru', { day: 'numeric', month: 'long' });
+  }
+
   // Кнопки карточки: [действие, подпись, аргумент]. Первая — главная.
   function buttonsFor(i, projects, writing) {
     if (writing) return [['send', 'Отправить'], ['cancel', 'Отмена']];
@@ -77,7 +83,7 @@
       const text = drafts.has(did(i)) ? drafts.get(did(i)) : i.reply;
       const lines = [];
       if (waiting) lines.push(`<div class="inb-q">${esc(i.author)}: «${esc(i.text)}»</div>`);
-      else if (done) lines.push(`<div class="inb-q">${esc(i.author)}${i.project ? ` · <b>${esc(base(i.project))}</b>` : ''} · ${i.state === 'dismissed' ? 'пропущено' : esc(i.note || (i.fixed ? 'исправлено, ответ отправлен' : 'ответ отправлен'))}</div>`);
+      else if (done) lines.push(`<div class="inb-q">${esc(i.author)}${i.project ? ` · <b>${esc(base(i.project))}</b>` : ''} · ${i.state === 'dismissed' ? 'пропущено' : esc(i.note || (i.fixed ? 'исправлено, ответ отправлен' : 'ответ отправлен'))}${i.auto ? ' · отправлено без вас' : ''}</div>`);
       else lines.push(`<div class="inb-q">${esc(i.author)} · ${statusLine(i)}</div>`);
       if (waiting) {
         const said = [i.note || i.summary, i.project ? `Проект <b>${esc(base(i.project))}</b>.` : ''];
@@ -95,14 +101,24 @@
       return `<article class="inb-c" data-item="${esc(i.key)}"><div class="inb-t"><a href="#" data-act="link" data-arg="${esc(i.url)}">${esc(i.key)}</a><span>${esc(i.title)}</span><i>${ago(done ? i.doneAt : i.at, now)}</i></div>${lines.join('')}</article>`;
     }
 
+    // Сделанное без человека не должно пройти мимо него: сводка висит, пока он её не закроет.
+    function report() {
+      const r = st.report;
+      if (!r || !r.sent) return '';
+      return `<div class="inb-rep"><span>Без вас: отвечено ${r.sent}${r.fixed ? `, починено ${r.fixed}` : ''}.${st.waiting ? ` Ждут вас: ${st.waiting}.` : ''}</span>${btn('todone', 'Показать')}${btn('ack', 'Понятно')}</div>`;
+    }
+
     function listPage() {
       const now = Date.now();
       const by = (list, f) => st.items.filter((i) => list.includes(i.state)).sort((a, b) => (b[f] || 0) - (a[f] || 0));
-      const day = new Date(); day.setHours(0, 0, 0, 0);
-      const secs = [['Ждут вас', by(WAITING, 'at')], ['В работе', by(BUSY, 'at')],
-        ['Сделано сегодня', by(['sent', 'dismissed'], 'doneAt').filter((i) => i.doneAt >= day.getTime())]];
-      const body = secs.filter(([, l]) => l.length).map(([h, l]) => `<div class="inb-sec">${h}</div>${l.map((i) => card(i, now)).join('')}`).join('');
-      return body || '<div class="inb-empty">Вас никто не звал</div>';
+      const days = new Map();
+      for (const i of by(['sent', 'dismissed'], 'doneAt')) {
+        const h = 'Сделано ' + dayName(i.doneAt, now);
+        days.set(h, [...(days.get(h) || []), i]);
+      }
+      const secs = [['Ждут вас', by(WAITING, 'at')], ['В работе', by(BUSY, 'at')], ...days];
+      const body = secs.filter(([, l]) => l.length).map(([h, l]) => `<div class="inb-sec"${h.startsWith('Сделано') ? ' data-done' : ''}>${h}</div>${l.map((i) => card(i, now)).join('')}`).join('');
+      return report() + body || '<div class="inb-empty">Вас никто не звал</div>';
     }
 
     function connectForm(note) {
@@ -200,6 +216,8 @@
       const i = key && st.items.find((x) => x.key === key);
       if (act === 'link') swarm.openExternal(arg);
       else if (act === 'check') swarm.inboxCheck();
+      else if (act === 'ack') swarm.inboxAct({ act });
+      else if (act === 'todone') { const x = el.querySelector('[data-done]'); if (x) x.scrollIntoView({ block: 'start', behavior: 'smooth' }); }
       else if (act === 'settings' || act === 'list') { page = act; find = ''; render(); }
       else if (act === 'disconnect') { page = 'list'; swarm.inboxDisconnect(); }
       else if (act === 'connect') {
@@ -252,7 +270,7 @@
     return { update, render, state: () => st };
   }
 
-  const api = { createInboxView, buttonsFor, ago, ICON };
+  const api = { createInboxView, buttonsFor, ago, dayName, ICON };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.SWARM_INBOXVIEW = api;
 })(typeof self !== 'undefined' ? self : this);

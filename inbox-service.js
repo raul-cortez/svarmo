@@ -61,6 +61,7 @@ function createInbox(deps) {
     // Прежняя версия приносила и всё накопленное до подключения; нетронутое убираем.
     const kept = d.since ? items : items.filter((i) => i.state !== 'new' || !(i.at < since));
     return {
+      ackAt: Number(d.ackAt) || 0, seenAt: Number(d.seenAt) || 0,
       since, skipped: d.skipped && typeof d.skipped === 'object' ? d.skipped : {},
       token: String(d.token || ''), org: String(d.org || ''), me: d.me || null, query: String(d.query || ''),
       show: d.show !== false, line: String(d.line || ''), lastAt: d.lastAt || 0,
@@ -91,10 +92,11 @@ function createInbox(deps) {
     return {
       connected: !!S.token, me: S.me ? S.me.name : '', show: S.show, checking, connecting, error, lastAt: S.lastAt,
       settings: S.settings, projects: projects(), waiting: I.counts(S.items).waiting,
+      report: I.report(S.items, S.ackAt), fresh: I.report(S.items, S.seenAt).sent > 0,
       items: S.items.map((i) => ({
         key: i.key, title: i.title, url: issueUrl(i.key), author: i.author, text: i.text, at: i.at, state: i.state,
         summary: i.summary || '', needsFix: !!i.needsFix, project: i.project || '', candidates: i.candidates || [],
-        reply: i.reply || '', note: i.note || '', fixed: !!i.fixed, goal: i.goal || '', error: i.error || '',
+        reply: i.reply || '', note: i.note || '', fixed: !!i.fixed, auto: !!i.auto, goal: i.goal || '', error: i.error || '',
         commentId: i.commentId, round: i.round || 0, doneAt: i.doneAt || 0, tab: !!liveTab(i),
       })),
     };
@@ -182,7 +184,7 @@ function createInbox(deps) {
     if (!i) { i = { key: issue.key }; S.items.push(i); }
     Object.assign(i, q, {
       title: String(issue.summary || ''), description: String(issue.description || ''), repos: I.repositoriesOf(issue),
-      summary: '', reply: '', note: '', error: '', fixed: false, candidates: [], doneAt: 0, autoSend: false, goal: '',
+      summary: '', reply: '', note: '', error: '', fixed: false, candidates: [], doneAt: 0, autoSend: false, auto: false, goal: '',
       state: S.settings.level === 'notify' ? 'new' : 'triaging',
     });
     log(`входящие: ${i.key} — новый вопрос`);
@@ -293,7 +295,7 @@ function createInbox(deps) {
       }
     }
     const r = await t.reply(i.key, body, i.authorId);
-    if (r.ok) { finish(i); log(`входящие: ${i.key} — ответ отправлен${auto ? ' без человека' : ''}`); }
+    if (r.ok) { i.auto = !!auto; finish(i); log(`входящие: ${i.key} — ответ отправлен${auto ? ' без человека' : ''}`); }
     else {
       i.state = 'ready';
       i.error = r.status ? r.error : `${r.error}. Прежде чем повторить, проверьте в задаче, не ушёл ли ответ.`;
@@ -303,6 +305,8 @@ function createInbox(deps) {
 
   // --- кнопки ---
   async function act({ key, act: what, arg }) {
+    if (what === 'seen') { S.seenAt = now(); changed(); return; }
+    if (what === 'ack') { S.ackAt = S.seenAt = now(); changed(); return; }
     const i = find(key);
     if (!i) return;
     const waiting = I.WAITING.includes(i.state);

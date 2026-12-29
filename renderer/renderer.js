@@ -439,6 +439,7 @@ let pultOn = false;      // pult mode active right now
 let inboxEnabled = localStorage.getItem('swarm.inbox') !== '0'; // Settings → Вид
 let inboxOn = false;
 let inboxWaiting = 0;
+let inboxFresh = false;     // без человека что-то ушло, а он ещё не заглядывал
 let inboxView = null;
 let pultPick = null;     // id of the agent whose terminal the pult shows
 let pultTimer = null;    // 1s tick, only while pultOn — chips show a live timer
@@ -4789,6 +4790,7 @@ function setInbox(on) {
     // Терминал под экраном остаётся в фокусе, и набранное ушло бы агенту вслепую.
     if (document.activeElement) document.activeElement.blur();
     inboxView.render();
+    if (inboxFresh) window.swarm.inboxAct({ act: 'seen' });
   }
   refitActive();
 }
@@ -4796,6 +4798,11 @@ function setInbox(on) {
 function renderInboxCount() {
   const el = tabsEl.querySelector('.inbox-count');
   if (el) { el.textContent = inboxWaiting; el.hidden = !inboxWaiting; }
+  const t = tabsEl.querySelector('.inbox-tab');
+  if (t) {
+    t.classList.toggle('fresh', inboxFresh);
+    t.title = 'Входящие — вопросы коллег из трекера' + (inboxFresh ? '. Есть ответы, отправленные без вас' : '');
+  }
 }
 
 function setInboxEnabled(on) {
@@ -7926,6 +7933,8 @@ inboxView = window.SWARM_INBOXVIEW.createInboxView({
   pickFolder: (from) => window.swarm.pickFolder(from || undefined),
   onState: (st) => {
     inboxWaiting = st.waiting;
+    inboxFresh = !!st.fresh && !inboxOn;
+    if (st.fresh && inboxOn) window.swarm.inboxAct({ act: 'seen' });
     if (st.show !== inboxEnabled) setInboxEnabled(st.show);
     renderInboxCount();
   },

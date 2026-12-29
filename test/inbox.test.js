@@ -197,6 +197,25 @@ test('пропустить можно и то, над чем агент уже �
   assert.deepStrictEqual([w.item('A-1').state, w.sent.length], ['dismissed', 0]);
 });
 
+test('отчёт: считает только ушедшее без человека, точку гасит взгляд, сводку — «Понятно»', async () => {
+  const w = rig({ level: 'auto', maxTabs: 6 }); await w.connect();
+  await w.add('A-1'); w.now += 1000; await w.answer({ reply: 'Починил', fixed: true });
+  await w.add('A-2'); await w.answer({ reply: 'Наверное', unsure: true });
+  await w.box.act({ key: 'A-2', act: 'send', arg: 'Точно' });
+  const s = () => { const x = w.box.state(); return [x.report, x.fresh]; };
+  assert.deepStrictEqual(s(), [{ sent: 1, fixed: 1 }, true]);
+  await w.box.act({ act: 'seen' });
+  assert.deepStrictEqual(s(), [{ sent: 1, fixed: 1 }, false]);
+  w.box = w.make();
+  await w.box.act({ act: 'ack' });
+  assert.deepStrictEqual(s(), [{ sent: 0, fixed: 0 }, false]);
+});
+
+test('дни отчёта: сегодня, вчера, дата', () => {
+  const { dayName } = require('../renderer/inboxview');
+  assert.deepStrictEqual([at(28, 1), at(27, 23), at(20, 5)].map((d) => dayName(d.getTime(), at(28, 12).getTime())), ['сегодня', 'вчера', '20 декабря']);
+});
+
 test('подключённым раньше: нетронутое старьё уходит, начатое и свежее остаётся', () => {
   const w = rig(); const f = path.join(w.dir, 'inbox.json');
   const old = Date.parse('2026-02-10T10:00:00Z'), fresh = Date.parse('2026-12-29T03:00:00Z');
