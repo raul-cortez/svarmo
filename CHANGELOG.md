@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.87.2 — 2026-12-29
+
+- feat(inbox): sections by stage, short cards, and Svarmo picks the project itself
+- feat(inbox): a report of what Svarmo answered without you
+- fix(inbox): only questions asked since you connected; any question can be skipped
+
 ## 0.87.1 — 2026-12-29
 
 - fix(tabs): Pult and Inbox are square icon buttons, as tall as a tab
