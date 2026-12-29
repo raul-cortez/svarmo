@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.87.1 — 2026-12-29
+
+- fix(tabs): Pult and Inbox are square icon buttons, as tall as a tab
+
 ## 0.87.0 — 2026-12-28
 
 - feat(inbox): questions from Yandex Tracker come to Svarmo — from «вас зовут» to «починил и ответил»
