@@ -96,7 +96,7 @@ test('похожее на секрет само не уходит', () => {
   const ok = { reply: 'Это ошибка, поправил', unsure: false };
   assert.ok(I.canAutoSend({ autoSend: true }, ok));
   assert.ok(!I.canAutoSend({ autoSend: false }, ok));
-  assert.ok(!I.canAutoSend({ autoSend: true }, { ...ok, unsure: true }));
+  assert.ok(!I.canAutoSend({ autoSend: true }, { reply: 'пароль: qwerty123' }));
   for (const s of ['пароль: qwerty123', 'glpat-abcdefghij0123456789', '-----BEGIN RSA PRIVATE KEY-----']) assert.ok(I.looksSecret(s), s);
   assert.ok(!I.looksSecret('Поправил проверку токена в форме входа'));
 });
@@ -214,7 +214,7 @@ test('пропущенное можно вернуть; чем занят аге
 
 test('вид: у каждого состояния есть раздел, разбор остаётся в «Новых», суть без разметки', () => {
   const V = require('../renderer/inboxview');
-  assert.deepStrictEqual(['triaging', 'ready', 'sent', 'dismissed'].map(V.tabOf), ['new', 'work', 'done', 'skip']);
+  assert.deepStrictEqual(['triaging', 'working', 'ready', 'sent', 'dismissed'].map(V.tabOf), ['new', 'work', 'you', 'done', 'skip']);
   for (const s of [...I.WAITING, ...I.BUSY, ...I.DONE]) assert.ok(V.buttonsFor({ state: s, candidates: [], tab: true }, [], false), s);
   assert.strictEqual(V.gist('> старое\n@ivan, глянь [макет](http://x) ![](http://y)\n\n**срочно**'), 'глянь макет срочно');
 });
@@ -222,7 +222,8 @@ test('вид: у каждого состояния есть раздел, раз
 test('отчёт: считает только ушедшее без человека, точку гасит взгляд, сводку — «Понятно»', async () => {
   const w = rig({ level: 'auto', maxTabs: 6 }); await w.connect();
   await w.add('A-1'); w.now += 1000; await w.answer({ reply: 'Починил', fixed: true });
-  await w.add('A-2'); await w.answer({ reply: 'Наверное', unsure: true });
+  w.box.set({ settings: { level: 'fix' } });
+  await w.add('A-2'); await w.answer({ reply: 'Наверное' });
   await w.box.act({ key: 'A-2', act: 'send', arg: 'Точно' });
   const s = () => { const x = w.box.state(); return [x.report, x.fresh]; };
   assert.deepStrictEqual(s(), [{ sent: 1, fixed: 1 }, true]);
@@ -273,25 +274,55 @@ test('«починить и ответить» с карточки: та же в
   assert.strictEqual(w.sent[0][1], 'Починил');
 });
 
-test('ступень «всё сам»: отправляет, но неуверенное и секреты оставляет человеку', async () => {
+test('ступень «всё сам»: отправляет; ответ с секретом просит переписать и лишь потом зовёт', async () => {
   const w = rig({ level: 'auto', maxTabs: 6 }); await w.connect();
-  await w.add('A-1'); await w.answer({ reply: 'Починил', fixed: true });
+  await w.add('A-1');
+  assert.ok(w.opened[0].prompt.includes('доведи дело до конца сам'));
+  await w.answer({ reply: 'Скорее всего, дело в кэше', unsure: true });
   assert.strictEqual(w.item('A-1').state, 'sent');
-  await w.add('A-2'); await w.answer({ reply: 'Наверное', unsure: true });
-  assert.strictEqual(w.item('A-2').state, 'ready');
-  await w.add('A-3'); await w.answer({ reply: 'пароль: qwerty123' });
-  assert.strictEqual(w.item('A-3').state, 'ready');
+  await w.add('A-3');
+  for (const st of ['working', 'working', 'ready']) {
+    await w.answer({ reply: 'пароль: qwerty123' });
+    assert.strictEqual(w.item('A-3').state, st);
+  }
+  assert.strictEqual(w.typed.length, 2);
   assert.strictEqual(w.sent.length, 1);
 });
 
-test('«всё сам» не пишет поверх моего ответа и поверх нового вопроса', async () => {
+test('«всё сам» не пишет поверх моего ответа, а новый вопрос берёт в работу', async () => {
   const w = rig({ level: 'auto' }); await w.connect(); await w.add('A-1');
   w.comments['A-1'].push(ask(2, { createdBy: ME, summonees: [] }));
   await w.answer({ reply: 'Починил' });
   assert.deepStrictEqual([w.item('A-1').state, w.item('A-1').note, w.sent.length], ['sent', 'Вы ответили в Трекере', 0]);
   await w.add('A-2'); w.comments['A-2'].push(ask(3));
+  await w.answer({ reply: 'Починил' }); w.box.tick(); await settle(); w.box.tick(); await settle();
+  assert.deepStrictEqual([w.item('A-2').state, w.item('A-2').commentId, w.sent.length], ['working', 'c3', 0]);
+});
+
+test('«всё сам»: Трекер молчит — повторяет сам, дошедшее второй раз не шлёт, отказ отдаёт человеку', async () => {
+  const w = rig({ level: 'auto' }); await w.connect(); await w.add('A-1');
+  w.replyResult = { ok: false, status: 0, error: 'Нет связи с Трекером' };
   await w.answer({ reply: 'Починил' });
-  assert.deepStrictEqual([w.item('A-2').state, w.sent.length], ['ready', 0]);
+  assert.strictEqual(w.item('A-1').state, 'sending');
+  w.box.tick(); await settle();
+  assert.strictEqual(w.sent.length, 1, 'раньше срока не повторяет');
+  w.box = w.make(); w.box.tick(); await settle();
+  assert.strictEqual(w.sent.length, 2, 'после перезапуска Svarmo повторяет');
+  w.comments['A-1'].push(ask(2, { createdBy: ME, summonees: [] }));
+  w.now += 20 * 60_000; w.box.tick(); await settle();
+  assert.deepStrictEqual([w.item('A-1').state, w.item('A-1').auto, w.sent.length], ['sent', true, 2]);
+  const x = rig({ level: 'auto' }); await x.connect(); await x.add('A-1');
+  x.replyResult = { ok: false, status: 403, error: 'Нет доступа' };
+  await x.answer({ reply: 'Починил' });
+  assert.strictEqual(x.item('A-1').state, 'ready');
+});
+
+test('«всё сам»: агент встал — два раза просим довести, потом зовём человека', async () => {
+  const w = rig({ level: 'auto' }); await w.connect(); await w.add('A-1');
+  Object.values(w.tabs)[0].status = 'ready';
+  const idle = async () => { w.box.tick(); w.now += 4 * 60_000; w.box.tick(); await settle(); return w.item('A-1').state; };
+  assert.deepStrictEqual([await idle(), await idle(), await idle()], ['working', 'working', 'stalled']);
+  assert.strictEqual(w.typed.length, 2);
 });
 
 test('повторный вопрос — в ту же вкладку, старый ответ новым не считается', async () => {

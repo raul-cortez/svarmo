@@ -224,12 +224,13 @@ function goalFor(level) {
 
 const answerName = (key) => 'inbox-' + String(key).replace(/[^\w.-]/g, '_') + '.json';
 
-function answerRule(file) {
+function answerRule(file, alone) {
   return `Сам в трекер ничего не отправляй — ответ отправит Svarmo. Когда закончишь, запиши файл ${file} одним JSON-объектом: `
     + '{"reply": "ответ коллеге: по делу, без внутренностей, от лица человека", '
     + '"note": "одно предложение человеку: в чём причина и что сделано", '
-    + '"fixed": true, если правка сделана и проверена, иначе false, '
-    + '"unsure": true, если ответ стоит сначала показать человеку}. '
+    + '"fixed": true, если правка сделана и проверена, иначе false}. '
+    + (alone ? 'Ответ сразу уйдёт комментарием в задачу, человек его заранее не увидит. Поэтому доведи дело до конца сам: '
+      + 'почини, проверь, что исправлено, вопросов человеку не оставляй. Чего выяснить или проверить не удалось — прямо скажи в reply. ' : '')
     + 'В reply не пиши того, чего не проверил, и не обещай того, что ещё не выкачено. '
     + 'Паролей, токенов и содержимого файлов с секретами в нём быть не должно.';
 }
@@ -249,11 +250,18 @@ function tabPrompt(item, file, near) {
       ? 'Разберись. Если это ошибка в этом проекте — ' + FIX_RULE[0].toLowerCase() + FIX_RULE.slice(1)
       : 'Разберись и подготовь ответ. Код не меняй.')
     + nearRule(near)
-    + ' ' + answerRule(file);
+    + ' ' + answerRule(file, item.autoSend);
 }
 
 function fixPrompt(item, file) {
-  return `[svarmo] Человек прочитал твой разбор по ${item.key} и просит починить. ${FIX_RULE} ${answerRule(file)}`;
+  return `[svarmo] Человек прочитал твой разбор по ${item.key} и просит починить. ${FIX_RULE} ${answerRule(file, item.autoSend)}`;
+}
+
+// Агент остановился на полпути, а человека рядом нет — просим довести.
+function nudgePrompt(item, file, why) {
+  return `[svarmo] ${why === 'secret'
+    ? `В ответе по ${item.key} есть похожее на пароль или токен, такой не отправить. Напиши его без этого.`
+    : `Вопрос из ${item.key} ещё не закрыт: файла с ответом нет. Доведи до конца сам, человека рядом нет.`} ${answerRule(file, item.autoSend)}`;
 }
 
 function parseAnswer(text) {
@@ -264,7 +272,6 @@ function parseAnswer(text) {
     reply: clip(o.reply.trim(), 8000),
     note: clip(String(o.note || '').replace(/\s+/g, ' ').trim(), 400),
     fixed: o.fixed === true,
-    unsure: o.unsure === true,
   };
 }
 
@@ -276,7 +283,7 @@ function looksSecret(text) {
 }
 
 function canAutoSend(item, answer) {
-  return !!item.autoSend && !answer.unsure && !looksSecret(answer.reply);
+  return !!item.autoSend && !looksSecret(answer.reply);
 }
 
 function counts(items) {
@@ -301,5 +308,5 @@ module.exports = {
   LEVELS, EVERY, MAX_TABS, WAITING, BUSY, DONE,
   normalizeSettings, inWindow, dueNow, myIds, isMe, isRobot, openQuestion,
   repositoriesOf, projectList, matchProjects, triagePrompt, parseTriage, route, goalFor,
-  answerName, tabPrompt, fixPrompt, parseAnswer, looksSecret, canAutoSend, counts, report, prune,
+  answerName, tabPrompt, fixPrompt, nudgePrompt, parseAnswer, looksSecret, canAutoSend, counts, report, prune,
 };

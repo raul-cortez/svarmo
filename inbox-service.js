@@ -16,6 +16,8 @@ const TAB_ASKS_MS = 15_000;       // вопрос на экране мог ме�
 // Выпуск 0.87.0, где «Входящие» появились: раньше этого подключиться было нельзя. Для тех, кто
 // подключился до того, как момент подключения стали запоминать.
 const BORN = Date.parse('2026-12-28T11:12:45Z');
+const NUDGES = 2;                // сколько раз просить остановившегося агента довести дело
+const SEND_TRIES = 20;           // Трекер молчит — ответ без человека повторяем, с паузой до 15 минут
 const OPEN_CHECK = 10;           // сколько ждущих вопросов за опрос проверить «не ответил ли уже сам»
 
 // Проекты в папке: только сами репозитории. `.git` файлом — это копия (worktree), не проект.
@@ -55,7 +57,9 @@ function createInbox(deps) {
     const items = (Array.isArray(d.items) ? d.items : []).filter((i) => i && i.key && i.state);
     for (const i of items) {
       // Svarmo закрыли посреди отправки: ушло или нет — неизвестно, второй раз сами не шлём.
-      if (i.state === 'sending') { i.state = 'ready'; i.error = 'Svarmo закрылся во время отправки. Проверьте в задаче, ушёл ли ответ.'; }
+      // Ответ без человека повторить можно: перед отправкой смотрим, не лежит ли он уже в задаче.
+      if (i.state === 'sending' && i.sendAuto) i.retryAt = 1;
+      else if (i.state === 'sending') { i.state = 'ready'; i.error = 'Svarmo закрылся во время отправки. Проверьте в задаче, ушёл ли ответ.'; }
     }
     // Раньше из нескольких подходящих проектов выбирал человек. Такие вопросы разбираем заново.
     for (const i of items) if (i.state === 'ask' && (i.candidates || []).length) Object.assign(i, { state: 'triaging', want: 'triage', candidates: [] });
@@ -101,7 +105,7 @@ function createInbox(deps) {
       items: S.items.map((i) => ({
         key: i.key, title: i.title, url: issueUrl(i.key), author: i.author, text: i.text, at: i.at, state: i.state,
         summary: i.summary || '', needsFix: !!i.needsFix, project: i.project || '', candidates: i.candidates || [],
-        reply: i.reply || '', note: i.note || '', fixed: !!i.fixed, auto: !!i.auto, goal: i.goal || '', error: i.error || '',
+        reply: i.reply || '', note: i.note || '', fixed: !!i.fixed, auto: !!i.auto, goal: i.goal || '', autoSend: !!i.autoSend, error: i.error || '',
         commentId: i.commentId, round: i.round || 0, doneAt: i.doneAt || 0, startedAt: i.startedAt || 0,
         tab: !!liveTab(i), now: nowIn(i),
       })),
@@ -184,15 +188,21 @@ function createInbox(deps) {
     }
   }
 
+  // Новый призыв в карточку: всё от прошлого вопроса забываем.
+  function ask(i, q) {
+    Object.assign(i, q, {
+      summary: '', reply: '', note: '', error: '', fixed: false, candidates: [], doneAt: 0, autoSend: false, auto: false, goal: '',
+      nudges: 0, tries: 0, retryAt: 0, sendAuto: false,
+      state: S.settings.level === 'notify' ? 'new' : 'triaging',
+    });
+  }
+
   function take(issue, q) {
     let i = find(issue.key);
     if (i && i.commentId === q.commentId) return;
     if (!i) { i = { key: issue.key }; S.items.push(i); }
-    Object.assign(i, q, {
-      title: String(issue.summary || ''), description: String(issue.description || ''), repos: I.repositoriesOf(issue),
-      summary: '', reply: '', note: '', error: '', fixed: false, candidates: [], doneAt: 0, autoSend: false, auto: false, goal: '',
-      state: S.settings.level === 'notify' ? 'new' : 'triaging',
-    });
+    Object.assign(i, { title: String(issue.summary || ''), description: String(issue.description || ''), repos: I.repositoriesOf(issue) });
+    ask(i, q);
     log(`входящие: ${i.key} — новый вопрос`);
   }
 
@@ -243,9 +253,18 @@ function createInbox(deps) {
       i.tabKey = crypto.randomUUID();
       deps.openTab({ cwd: i.project, name: i.key, tabKey: i.tabKey, prompt: text });
     }
-    Object.assign(i, { state: 'working', startedAt: now(), idleSince: 0, followUp: false, reply: '', error: '' });
+    Object.assign(i, { state: 'working', startedAt: now(), idleSince: 0, nudges: 0, tries: 0, followUp: false, reply: '', error: '' });
     log(`входящие: ${i.key} — в работе (${path.basename(i.project)})`);
     return changed();
+  }
+
+  // Работает без человека — остановку сперва лечим сами и только потом зовём.
+  function nudge(i, why) {
+    const t = i.autoSend && (i.nudges || 0) < NUDGES ? liveTab(i) : null;
+    if (!t || !deps.typeTo(t.id, I.nudgePrompt(i, answerFile(i), why))) return false;
+    Object.assign(i, { state: 'working', nudges: (i.nudges || 0) + 1, idleSince: 0, error: '' });
+    log(`входящие: ${i.key} — прошу довести (${why})`);
+    return true;
   }
 
   async function watch(i) {
@@ -256,7 +275,10 @@ function createInbox(deps) {
       svarmoDir.drop(answerFile(i));
       Object.assign(i, a, { state: 'ready', error: '' });
       if (I.canAutoSend(i, a)) return send(i, a.reply, true);
-      if (i.autoSend) i.error = a.unsure ? 'Агент не уверен в ответе, посмотрите сами' : 'В ответе есть похожее на пароль или токен, посмотрите сами';
+      if (i.autoSend) {
+        if (nudge(i, 'secret')) return changed();
+        i.error = 'В ответе есть похожее на пароль или токен, посмотрите сами';
+      }
       return changed();
     }
     const t = liveTab(i);
@@ -272,6 +294,7 @@ function createInbox(deps) {
     if (!asks && (t.status !== 'ready' || t.bg)) { i.idleSince = 0; return undefined; }
     if (!i.idleSince || i.idleAsks !== asks) { i.idleSince = now(); i.idleAsks = asks; }
     else if (now() - i.idleSince > (asks ? TAB_ASKS_MS : TAB_IDLE_MS)) {
+      if (!asks && nudge(i, 'idle')) { changed(); return undefined; }
       i.state = 'stalled';
       i.error = asks ? 'Агент ждёт вас во вкладке' : 'Агент остановился и не написал ответ';
       changed();
@@ -286,27 +309,33 @@ function createInbox(deps) {
   }
   async function send(i, text, auto) {
     const body = String(text || '').trim();
-    if (!body || i.state === 'sending') return;
+    if (!body || (i.state === 'sending' && !i.retryAt)) return;
     const t = api();
-    Object.assign(i, { state: 'sending', reply: body, error: '' });
+    Object.assign(i, { state: 'sending', reply: body, error: '', retryAt: 0, sendAuto: !!auto });
     changed();
+    // Не вышло. Без человека повторяем сами, кроме отказов, которые время не вылечит.
+    const failed = (r) => {
+      i.tries = (i.tries || 0) + 1;
+      if (auto && ![400, 401, 403, 404, 422].includes(r.status) && i.tries < SEND_TRIES) {
+        Object.assign(i, { retryAt: now() + Math.min(i.tries, 15) * 60_000, error: `${r.error}. Повторю сам.` });
+      } else {
+        Object.assign(i, { state: 'ready', error: r.status ? r.error : `${r.error}. Прежде чем повторить, проверьте в задаче, не ушёл ли ответ.` });
+      }
+      return changed();
+    };
+    const sent = () => { i.auto = !!auto; finish(i); log(`входящие: ${i.key} — ответ отправлен${auto ? ' без человека' : ''}`); return changed(); };
     if (auto) {
       // Без человека — ещё раз смотрим в задачу: он мог успеть ответить сам, а коллега — дописать.
       const c = await t.comments(i.key);
-      const q = c.ok ? I.openQuestion(c.comments, S.me ? S.me.ids : []) : null;
-      if (c.ok && !q) { finish(i, 'Вы ответили в Трекере'); return changed(); }
-      if (!c.ok || q.commentId !== i.commentId) {
-        Object.assign(i, { state: 'ready', error: c.ok ? 'Пока агент работал, в задаче появился новый вопрос' : c.error });
-        return changed();
-      }
+      if (!c.ok) return failed(c);
+      const q = I.openQuestion(c.comments, S.me ? S.me.ids : []);
+      // Повтор, а вопрос уже закрыт: прошлая попытка дошла, потерялся только ответ Трекера.
+      if (!q && i.tries) return sent();
+      if (!q) { finish(i, 'Вы ответили в Трекере'); return changed(); }
+      if (q.commentId !== i.commentId) { ask(i, q); log(`входящие: ${i.key} — пока работали, спросили ещё`); return changed(); }
     }
     const r = await t.reply(i.key, body, i.authorId);
-    if (r.ok) { i.auto = !!auto; finish(i); log(`входящие: ${i.key} — ответ отправлен${auto ? ' без человека' : ''}`); }
-    else {
-      i.state = 'ready';
-      i.error = r.status ? r.error : `${r.error}. Прежде чем повторить, проверьте в задаче, не ушёл ли ответ.`;
-    }
-    return changed();
+    return r.ok ? sent() : failed(r);
   }
 
   // --- кнопки ---
@@ -320,7 +349,7 @@ function createInbox(deps) {
     if (what === 'open') { const t = liveTab(i); if (t) deps.showTab(t.id); return; }
     // Пропустить можно и то, чем уже занялся агент; только уходящий ответ не остановить. Помним
     // отдельно от списка: из него закрытое со временем уходит, а призыв в Трекере остаётся.
-    if (what === 'dismiss' && (waiting || (I.BUSY.includes(i.state) && i.state !== 'sending'))) {
+    if (what === 'dismiss' && (waiting || (I.BUSY.includes(i.state) && (i.state !== 'sending' || i.retryAt)))) {
       S.skipped[i.key] = i.commentId;
       Object.assign(i, { state: 'dismissed', doneAt: now(), error: '' });
       changed();
@@ -360,6 +389,7 @@ function createInbox(deps) {
     if (!S.token || !S.show) return;
     if (I.dueNow(S.settings, S.lastAt, now())) check();
     for (const i of S.items) if (i.state === 'working' || i.state === 'stalled') watch(i);
+    for (const i of S.items) if (i.state === 'sending' && i.retryAt && now() >= i.retryAt) send(i, i.reply, true);
     const doing = S.items.map(nowIn).join('\n');
     if (doing !== shownNow) { shownNow = doing; deps.push(state()); }
     // Регион закрыт или прокси молчит — вопросы ждут в очереди, а не падают с ошибкой.

@@ -11,7 +11,8 @@
   // карточке в «Новых»: это секунды, и прыгать ей из-за них некуда.
   const TABS = [
     ['new', 'Новые', ['new', 'triaging', 'triaged', 'ask', 'personal'], 'Новых вопросов нет'],
-    ['work', 'В работе', ['ready', 'stalled', 'sending', 'working', 'queued'], 'Сейчас ничего не делается'],
+    ['work', 'В работе', ['sending', 'working', 'queued'], 'Сейчас ничего не делается'],
+    ['you', 'Ждут вас', ['ready', 'stalled'], 'Вас ничего не ждёт'],
     ['done', 'Сделано', ['sent'], 'За две недели ничего не закрыто'],
     ['skip', 'Пропущенные', ['dismissed'], 'Вы ничего не пропускали'],
   ];
@@ -29,7 +30,7 @@
     ['triage', 'Разобрать', 'Коротко: чего хотят, какой это проект, нужно ли чинить. Проект не открывается.'],
     ['prepare', 'Подготовить ответ', 'Откроет вкладку в нужном проекте, найдёт причину и напишет ответ. Отправите вы.'],
     ['fix', 'Починить', 'То же и сама правка. Ответ отправите вы.'],
-    ['auto', 'Починить и ответить', 'Всё без вас. В списке останется, что сделано и что отправлено.'],
+    ['auto', 'Починить и ответить', 'Агент сам чинит, проверяет и отвечает комментарием. В «Сделано» останется, что исправлено и что отправлено.'],
   ];
   const DAYS = [[1, 'Пн'], [2, 'Вт'], [3, 'Ср'], [4, 'Чт'], [5, 'Пт'], [6, 'Сб'], [0, 'Вс']];
 
@@ -82,7 +83,7 @@
       case 'personal': return 'Вопрос лично к вам, проект не нужен.';
       case 'ask': return i.project ? 'В каком проекте разбираться?' : 'Непонятно, чей это вопрос. Выберите проект.';
       case 'queued': return `Ждёт свободной вкладки в проекте${p}.`;
-      case 'working': return `${i.goal === 'fix' ? 'Агент чинит' : 'Агент готовит ответ'} в проекте${p}${i.startedAt ? `, ${ago(i.startedAt, now)}` : ''}.${i.now ? ` Сейчас: ${esc(i.now)}` : ''}`;
+      case 'working': return `${i.goal === 'fix' ? 'Агент чинит' : 'Агент готовит ответ'} в проекте${p}${i.startedAt ? `, ${ago(i.startedAt, now)}` : ''}.${i.autoSend ? ' Проверит и ответит в задаче сам.' : ' Ответ покажет вам.'}${i.now ? ` Сейчас: ${esc(i.now)}` : ''}`;
       case 'sending': return 'Отправляю ответ…';
       case 'ready': return `${i.fixed ? 'Правка сделана, ответ' : 'Ответ'} готов: проверьте и отправьте.${p ? ` Проект${p}.` : ''}`;
       case 'sent': return `${i.fixed ? 'Исправлено, ответ отправлен' : i.reply ? 'Ответ отправлен' : 'Закрыто'}${i.auto ? ' без вас' : ''}.${p ? ` Проект${p}.` : ''}`;
@@ -126,16 +127,17 @@
     function report() {
       const r = st.report;
       if (!r || !r.sent) return '';
-      return `<div class="inb-rep"><span>Без вас: отвечено ${r.sent}${r.fixed ? `, починено ${r.fixed}` : ''}.${st.waiting ? ` Ждут вас: ${st.waiting}.` : ''}</span>${tab === 'done' ? '' : btn('tab', 'Показать', { arg: 'done' })}${btn('ack', 'Понятно')}</div>`;
+      return `<div class="inb-rep"><span>Без вас: отвечено ${r.sent}${r.fixed ? `, починено ${r.fixed}` : ''}.</span>${tab === 'done' ? '' : btn('tab', 'Показать', { arg: 'done' })}${btn('ack', 'Понятно')}</div>`;
     }
 
     const inTab = (id) => st.items.filter((i) => tabOf(i.state) === id);
 
-    // Счётчик раздела жёлтый, когда в нём что-то ждёт человека.
     function tabsBar() {
       return `<nav class="inb-tabs">${TABS.map(([id, name]) => {
         const l = inTab(id);
-        const call = id === 'work' && l.some((i) => WAITING.includes(i.state));
+        // Раздел-исключение: виден, только когда без человека правда не обойтись.
+        if (id === 'you' && !l.length && tab !== id) return '';
+        const call = id === 'you';
         return `<button type="button" data-act="tab" data-arg="${id}" data-f="tab-${id}"${tab === id ? ' class="on" aria-current="page"' : ''}>${name}${l.length ? `<b${call ? ' class="call"' : ''}>${l.length}</b>` : ''}</button>`;
       }).join('')}</nav>`;
     }
@@ -153,7 +155,7 @@
       const [, , order, none] = TABS.find((t) => t[0] === tab);
       const closed = tab === 'done' || tab === 'skip';
       const items = inTab(tab).sort((a, b) => (closed ? b.doneAt - a.doneAt
-        : (tab === 'work' ? order.indexOf(a.state) - order.indexOf(b.state) : 0) || b.at - a.at));
+        : (tab === 'work' || tab === 'you' ? order.indexOf(a.state) - order.indexOf(b.state) : 0) || b.at - a.at));
       let day = '';
       const list = items.map((i) => {
         const d = closed ? dayName(i.doneAt, now) : '';
