@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.87.4 — 2026-12-30
+
+- feat(inbox): choose the subscription its agents run on
+
 ## 0.87.3 — 2026-12-29
 
 - feat(inbox): on the last level the agent finishes the job and answers by itself
