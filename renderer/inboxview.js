@@ -176,7 +176,7 @@
         <span class="set-note">Как получить: <a href="#" data-act="link" data-arg="https://yandex.ru/support/tracker/ru/api/access-oauth">токен</a> с правами на чтение и запись, <a href="#" data-act="link" data-arg="https://tracker.yandex.ru/admin/orgs">ID организации</a>. Токен лежит обычным файлом, который читает только ваша учётная запись на этом компьютере.</span></section>`;
     }
 
-    const select = (name, val, opts) => `<select class="set-input set-select" data-set="${name}" data-f="${name}">${opts.map(([v, l]) => `<option value="${v}"${String(v) === String(val) ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
+    const select = (name, val, opts) => `<select class="set-input set-select" data-set="${name}" data-f="${name}">${opts.map(([v, l]) => `<option value="${v}"${String(v) === (name === 'sub' ? esc(val) : String(val)) ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
     const row = (label, control) => `<div class="set-field is-row"><div class="set-head"><span class="set-label">${label}</span></div>${control}</div>`;
 
     function settingsPage() {
@@ -200,6 +200,7 @@
           ${st.projects.length > 8 || find ? `<input class="set-input" data-f="find" data-inp="find" value="${esc(find)}" placeholder="Найти среди проектов: ${st.projects.length}" />` : ''}
           ${st.projects.length ? `<div class="inb-prl" data-scroll="prl">${shown.map((p) => `<label><input type="checkbox" data-pick="${esc(p.path)}" data-f="p:${esc(p.path)}"${p.on ? ' checked' : ''} /><b>${esc(p.name)}</b><span>${p.open ? 'открыт в Svarmo' : esc(p.path)}</span></label>`).join('') || '<div class="inb-none">Ничего не нашлось</div>'}</div>` : ''}
           <div class="inb-fold"><span class="set-note">Отмечено ${st.projects.filter((p) => p.on).length} из ${st.projects.length}. Вкладки открываются только в них.</span>${btn('extra', 'Добавить из другой папки')}</div>
+          ${(st.subs || []).length > 1 ? row('Подписка', select('sub', st.subLine, st.subs.map((c) => [esc(c.line), esc(c.name)]))) : ''}
           ${row('Вкладок одновременно, не больше', select('maxTabs', s.maxTabs, [1, 2, 3, 4, 5, 6].map((n) => [n, n])))}
         </section>
         ${st.connected ? `<section class="set-group"><div class="set-group-h">Откуда</div><div class="inb-fold"><span>Яндекс Трекер</span><span class="inb-ok">подключён: ${esc(st.me)}</span>${btn('disconnect', 'Отключить')}</div></section>` : ''}
@@ -302,6 +303,7 @@
       const d = e.target.dataset;
       if (d.act === 'show') swarm.inboxSet({ show: e.target.checked });
       else if (d.pick) setS({ picks: { ...st.settings.picks, [d.pick]: e.target.checked } });
+      else if (d.set === 'sub') setS({ sub: st.subs.find((c) => c.line === e.target.value) || null });
       else if (d.set) setS({ [d.set]: d.set === 'every' || d.set === 'maxTabs' ? Number(e.target.value) : e.target.value });
     });
     // Enter в поле токена — то же, что «Подключить».

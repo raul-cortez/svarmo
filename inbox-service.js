@@ -90,6 +90,9 @@ function createInbox(deps) {
     if (scan.root !== root || now() - scan.at > SCAN_MS) scan = { at: now(), root, list: scanRoot(root) };
     return I.projectList({ found: scan.list, open: deps.openCwds(), extra: S.settings.extra, picks: S.settings.picks, origin: originOf });
   }
+  const cards = () => (deps.subs ? deps.subs() : []);
+  // Команда запуска и для разбора, и для вкладок.
+  const line = () => { const c = I.pickSub(cards(), S.settings.sub); return c ? c.line : S.line; };
   const liveTab = (i) => { const t = i.tabKey ? deps.tab(i.tabKey) : null; return t && !t.dead ? t : null; };
   // Чем агент занят прямо сейчас — дайджест его вкладки.
   const nowIn = (i) => { const t = i.state === 'working' && liveTab(i); return (t && t.digest) || ''; };
@@ -100,7 +103,7 @@ function createInbox(deps) {
   function state() {
     return {
       connected: !!S.token, me: S.me ? S.me.name : '', show: S.show, checking, connecting, error, lastAt: S.lastAt,
-      settings: S.settings, projects: projects(), waiting: I.counts(S.items).waiting,
+      settings: S.settings, subs: cards().map((c) => ({ line: c.line, name: c.name || c.line })), subLine: line(), projects: projects(), waiting: I.counts(S.items).waiting,
       report: I.report(S.items, S.ackAt), fresh: I.report(S.items, S.seenAt).sent > 0,
       items: S.items.map((i) => ({
         key: i.key, title: i.title, url: issueUrl(i.key), author: i.author, text: i.text, at: i.at, state: i.state,
@@ -251,7 +254,7 @@ function createInbox(deps) {
     if (same) { if (!deps.typeTo(t.id, text)) return undefined; }
     else {
       i.tabKey = crypto.randomUUID();
-      deps.openTab({ cwd: i.project, name: i.key, tabKey: i.tabKey, prompt: text });
+      deps.openTab({ cwd: i.project, name: i.key, tabKey: i.tabKey, prompt: text, line: line() });
     }
     Object.assign(i, { state: 'working', startedAt: now(), idleSince: 0, nudges: 0, tries: 0, followUp: false, reply: '', error: '' });
     log(`входящие: ${i.key} — в работе (${path.basename(i.project)})`);
@@ -398,7 +401,7 @@ function createInbox(deps) {
     for (const i of S.items) if (i.state === 'queued') start(i);
   }
 
-  return { state, connect, disconnect, check, act, set, tick, line: () => S.line };
+  return { state, connect, disconnect, check, act, set, tick, line };
 }
 
 module.exports = { createInbox, scanRoot, originOf };

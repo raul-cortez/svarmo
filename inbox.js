@@ -40,7 +40,15 @@ function normalizeSettings(raw) {
     extra: strs(s.extra),
     picks,
     maxTabs: MAX_TABS.includes(s.maxTabs) ? s.maxTabs : 3,
+    sub: s.sub && typeof s.sub.line === 'string' && s.sub.line ? { line: s.sub.line, name: String(s.sub.name || '') } : null,
   };
+}
+
+// Подписка, на которой работают «Входящие». Строку запуска могли поправить (модель, флаги), поэтому
+// ищем и по имени: молча уехать на чужую подписку хуже всего. Не выбрана — первая в списке.
+function pickSub(cards, sub) {
+  const list = cards || [];
+  return (sub && (list.find((c) => c.line === sub.line) || list.find((c) => c.name && c.name === sub.name))) || list[0] || null;
 }
 
 const minutes = (hhmm) => +hhmm.slice(0, 2) * 60 + +hhmm.slice(3);
@@ -306,7 +314,7 @@ function prune(items, now) {
 
 module.exports = {
   LEVELS, EVERY, MAX_TABS, WAITING, BUSY, DONE,
-  normalizeSettings, inWindow, dueNow, myIds, isMe, isRobot, openQuestion,
+  normalizeSettings, pickSub, inWindow, dueNow, myIds, isMe, isRobot, openQuestion,
   repositoriesOf, projectList, matchProjects, triagePrompt, parseTriage, route, goalFor,
   answerName, tabPrompt, fixPrompt, nudgePrompt, parseAnswer, looksSecret, canAutoSend, counts, report, prune,
 };

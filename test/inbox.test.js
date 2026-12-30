@@ -146,6 +146,7 @@ function rig(settings = {}, triage = { summary: 'Сломан фильтр', nee
       reply: async (k, text, who) => { w.sent.push([k, text, who]); return w.replyResult; },
     }),
     runTriage: async () => (triage ? JSON.stringify(triage) : 'ой'),
+    subs: () => w.subs || [],
     openTab: (o) => { w.opened.push(o); w.tabs[o.tabKey] = { id: String(w.opened.length), cwd: o.cwd, status: 'running', auto: true }; },
     tab: (k) => w.tabs[k] || null,
     typeTo: (id, text) => { w.typed.push([id, text]); return true; },
@@ -429,6 +430,16 @@ test('спрятанные «Входящие» сами не проверяют
   w.issues = [{ key: 'A-9', updatedAt: '1' }]; w.comments['A-9'] = [ask(1)];
   w.now += 3600_000; w.box.tick(); await settle();
   assert.strictEqual(w.item('A-9'), undefined);
+});
+
+test('подписка: выбранная, при правке строки — по имени, без выбора — первая; вкладка открывается на ней', async () => {
+  const C = [{ line: 'claude-my', name: 'личная' }, { line: 'claude --model opus', name: 'рабочая' }];
+  assert.strictEqual(I.pickSub(C, null).name, 'личная');
+  assert.strictEqual(I.pickSub(C, { line: 'claude --model sonnet', name: 'рабочая' }).line, 'claude --model opus');
+  assert.strictEqual(I.pickSub([], { line: 'x', name: 'y' }), null);
+  const w = rig({ sub: C[1] }); w.subs = C; await w.connect(); await w.add('A-1');
+  assert.strictEqual(w.opened[0].line, 'claude --model opus');
+  assert.strictEqual(w.box.line(), 'claude --model opus');
 });
 
 test('папка проектов: только репозитории, копии (worktree) мимо', () => {
